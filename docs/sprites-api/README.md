@@ -95,7 +95,7 @@ Query parameters on the exec path: `cmd` (repeated), `path`, `stdin`, `tty`, `en
 | `fs/chmod`, `copy`, `delete`, `rename` | later | |
 | `GET .../services`, `GET`/`PUT .../services/{svc}`, `POST .../start`, `.../stop`, `.../restart` (ndjson), `GET .../logs` (ndjson) | yes, SPEC 19.1 | systemd units inside the environment through `Backend.Exec`; `log_files` is absent from `complete` because the log is the journal |
 | WebSocket `exec/{id}` attach, `exec?id=`, `max_run_after_disconnect` | yes, SPEC 19.2 | sessions kept in daemon memory with a 1 MiB replay buffer |
-| WebSocket `ports/watch` | phase 4, SPEC 19.3 | `ss` inside the environment, polled |
+| WebSocket `ports/watch` | yes, SPEC 19.3 | `ss -Hltnp` inside the environment, once per second per watched environment |
 | WebSocket `fs/watch` | phase 4, SPEC 19.4 | `inotifywait` inside the environment |
 | WebSocket `proxy` | phase 4, SPEC 19.5 | dial from the host |
 | `policy/*`, `oauth/*`, WebSocket `control` | 501 | |
@@ -141,6 +141,7 @@ How the `pooka` CLI maps onto the API (internal/backend/httpapi):
 | `destroy` | `DELETE /v1/sprites/{name}` |
 | `exec`, `console` | WebSocket exec; `--root` uses the `/pooka/v1` exec route with `root=true`; `--keep` adds `max_run_after_disconnect` |
 | `sessions ls`, `sessions kill`, `attach` | `GET .../exec` (JSON), `POST .../exec/{id}/kill`, WebSocket `GET .../exec/{id}` |
+| `ports`, `ports --watch` | WebSocket `GET .../ports/watch`; without `--watch` the first `port_list` only |
 | `push` | `PUT .../fs/write`, then `POST .../fs/chown` to `pooka:pooka` |
 | `pull` | `GET .../fs/read` |
 | `checkpoint` | `POST .../checkpoint` stream, then `GET .../checkpoints` for the id |

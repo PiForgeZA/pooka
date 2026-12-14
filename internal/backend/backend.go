@@ -106,6 +106,8 @@ type Backend interface {
 	// ServiceLogs calls fn for each log line until the lines run out, the follow
 	// time passes, or ctx ends.
 	ServiceLogs(ctx context.Context, name, svc string, opts LogOptions, fn func(LogLine)) error
+	// Ports lists the TCP listeners inside the environment (SPEC 19.3).
+	Ports(ctx context.Context, name string) ([]Port, error)
 }
 
 // ServiceSpec is a service definition, the Sprites ServiceRequest plus the name.

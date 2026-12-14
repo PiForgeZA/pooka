@@ -187,3 +187,15 @@ answered 409.
 Found and fixed in that session: the signal answer carried only the service name
 and the state. The control script now prints the definition too, so every
 control answer has the full ServiceResponse shape.
+
+## 2026-12-14, ports (phase 4 slice 3) over SSH
+
+Environment `p4-ports` from template 9001, `--transport ssh` from the dev box.
+
+| Operation | Time | Note |
+|---|---|---|
+| `pooka ports` | 2.1 s | `Get` plus one `ss -Hltnp` through `lxc-attach`; SSH round trips dominate, `ss` itself is milliseconds |
+| `pooka ports --watch`, a listener opening on 7777 | `opened` within the next one-second poll, `closed` likewise | the CLI polls over SSH; the daemon stream was not checked live |
+
+The snapshot merged `0.0.0.0:22` and `[::]:22` into one line, gave the resolver and
+postfix on loopback no address, and the service on 8000 `http://<ip>:8000`.

@@ -53,6 +53,8 @@ type App struct {
 	ActiveEnv func() string
 	// OpenURL opens a URL in the browser. nil means the platform opener.
 	OpenURL func(u string) error
+	// PortsPoll is the `ports --watch` interval over SSH (SPEC 19.3). 0 means 1 s.
+	PortsPoll time.Duration
 	// Executable returns the path of the running binary for `pooka update`.
 	// nil means os.Executable with symlinks resolved. Tests point at a file.
 	Executable func() (string, error)
@@ -178,7 +180,7 @@ func (a *App) Root() *cobra.Command {
 		a.pushCmd(), a.pullCmd(),
 		a.checkpointCmd(), a.restoreCmd(),
 		a.startCmd(), a.stopCmd(), a.destroyCmd(), a.useCmd(),
-		a.urlCmd(), a.idleCmd(), a.servicesCmd(), a.sessionsCmd(), a.attachCmd(),
+		a.urlCmd(), a.idleCmd(), a.servicesCmd(), a.sessionsCmd(), a.attachCmd(), a.portsCmd(),
 		a.ipCmd(), a.sshProxyCmd(), a.sshConfigCmd(),
 		a.setupCmd(), a.updateCmd(), a.versionCmd(),
 	)

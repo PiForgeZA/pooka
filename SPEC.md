@@ -184,7 +184,8 @@ Each command maps to `pct` calls on the host over SSH. The table gives the mappi
 | `pooka ssh-proxy <name>[.pooka]` | For `ssh ProxyCommand`. `Get`, then `Start` if stopped, then poll port 22 for up to 30 s, then forward stdin and stdout to it. |
 | `pooka services ...` | Section 19.1. |
 | `pooka exec --keep <d>`, `pooka console --keep <d>`, `pooka sessions ls\|kill`, `pooka attach <name> <id>` | Section 19.2. Daemon transport only. |
-| `pooka ports`, `pooka watch`, `pooka proxy` | Section 19. Phase 4, planned. |
+| `pooka ports <name> [--watch]` | Section 19.3. |
+| `pooka watch`, `pooka proxy` | Section 19. Phase 4, planned. |
 | `pooka ssh-config [--install]` | Print the `Host *.pooka` entry for `~/.ssh/config`: user `pooka`, the ProxyCommand above, `StrictHostKeyChecking accept-new`, a known_hosts file next to the config. `--install` appends it once. `pooka setup` offers the same. `destroy` removes the environment's known_hosts entry. |
 
 Rules:
@@ -291,11 +292,11 @@ and docs/sprites-api/README.md for the endpoint map and the compatibility probe.
   list, get, restore; exec over WebSocket with TTY, stdin and resize; exec over HTTP
   POST with framed output; filesystem read, write, list and chown; session list,
   kill and attach (section 19.2); services list, get, create, start, stop, restart
-  and logs (section 19.1).
+  and logs (section 19.1); ports watch (section 19.3).
 - pooka extensions under `/pooka/v1`, for the `pooka` CLI only (ADR 0005): create
   with `cores`, `memory_mb`, `disk_gb` and `ssh_pubkey`; start; stop; delete
   checkpoint; delete and signal a service. docs/sprites-api/README.md lists them.
-- Not implemented, returns 501: policies, OAuth connections, proxy, watch.
+- Not implemented, returns 501: policies, OAuth connections, proxy, file watch.
 - Exec sessions can outlive their client and take new clients, section 19.2.
 - Status mapping: running is `running`; stopped is `cold`. No `warm`.
 - `url` is the phase 3 URL, section 18, when the proxy is enabled. Without the proxy
@@ -533,14 +534,29 @@ the scripts directly; over the daemon the CLI calls the endpoints above.
 
 - WebSocket `GET /v1/sprites/{name}/ports/watch`. On connect pookad sends `port_list`
   with every TCP listener inside the environment. Then it sends `port_opened` and
-  `port_closed` events.
+  `port_closed` events, one per port. A stopped environment answers 409 before the
+  upgrade; an unknown one 404. When a snapshot fails, every watcher gets
+  `{"type":"error","message":"..."}` and the stream closes.
 - pookad runs `ss -Hltnp` inside the environment as root once per second while at
-  least one watcher is connected, and diffs the result. `pid` is the container PID
-  from `ss`.
+  least one watcher is connected, and diffs the snapshots by port number. One loop
+  serves every watcher of an environment; a watcher that joins a running loop gets
+  the current snapshot at once. The loop ends with its last watcher. `pid` and the
+  process name come from `ss`. Sockets on the same port, such as `0.0.0.0:22` and
+  `[::]:22`, are one entry.
 - `address` is `http://<ip>:<port>`. For the HTTP port, 8080 or `http_port`, it is
-  the environment URL. A listener bound to loopback only gets an empty address.
-- Backend gains `Ports(ctx, name) ([]Port, error)`. The daemon owns the loop.
-- CLI: `pooka ports <name> [--watch]`.
+  the environment URL. A port bound to loopback only gets an empty address.
+  Each message also carries two pooka fields: `process`, the name from `ss`, and
+  `loopback`. The address uses the IP, URL and `http_port` as of the connect.
+- A ports watch is a read, not activity for idle stop.
+- Backend gains `Ports(ctx, name) ([]Port, error)`; `internal/guest` runs and
+  parses `ss`. The daemon owns the loop. The daemon client also implements
+  `backend.PortWatcher`, a stream of the events above; `Ports` over the daemon is
+  the first `port_list` of a watch.
+- CLI: `pooka ports <name> [--watch]` prints port, pid, process and address. With
+  `--watch` it prints one row per port with an event column: `listen` for the
+  first list, then `opened` and `closed` rows until Ctrl-C.
+  Over the daemon the watch is the stream; over SSH the CLI polls `Ports` once per
+  second and diffs, so both transports have it.
 
 ### 19.4 File watch
 
