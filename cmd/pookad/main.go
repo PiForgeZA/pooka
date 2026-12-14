@@ -120,6 +120,12 @@ func main() {
 	srv := &http.Server{Addr: cfg.Listen, Handler: api, ReadHeaderTimeout: 10 * time.Second}
 	servers := []*http.Server{srv}
 
+	// One Proxy wakes environments for URLs and for the TCP proxy (SPEC 19.5),
+	// so a name starts once however it is reached. The proxy listener logs
+	// once; the API behind it must not log again.
+	p := &proxy.Proxy{Backend: b, Org: cfg.Org, Domain: cfg.Domain, Token: token, API: apiHandler, Touch: s.Touch, Log: log.Default()}
+	s.TCP = p
+
 	if cfg.Domain != "" && cfg.ProxyListen != "" {
 		s.Domain = cfg.Domain
 		// The pair is checked once a day, so a leaf that nears expiry, a
@@ -133,8 +139,6 @@ func main() {
 		if _, err := certs.GetCertificate(nil); err != nil {
 			log.Fatalf("proxy tls: %v", err)
 		}
-		// The proxy listener logs once; the API behind it must not log again.
-		p := &proxy.Proxy{Backend: b, Org: cfg.Org, Domain: cfg.Domain, Token: token, API: apiHandler, Touch: s.Touch, Log: log.Default()}
 		psrv := &http.Server{
 			Addr:              cfg.ProxyListen,
 			Handler:           daemon.LogRequests(log.Default(), p),

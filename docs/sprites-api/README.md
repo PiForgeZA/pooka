@@ -97,7 +97,7 @@ Query parameters on the exec path: `cmd` (repeated), `path`, `stdin`, `tty`, `en
 | WebSocket `exec/{id}` attach, `exec?id=`, `max_run_after_disconnect` | yes, SPEC 19.2 | sessions kept in daemon memory with a 1 MiB replay buffer |
 | WebSocket `ports/watch` | yes, SPEC 19.3 | `ss -Hltnp` inside the environment, once per second per watched environment |
 | WebSocket `fs/watch` | yes, SPEC 19.4 | `inotifywait -m` inside the environment, one per watcher |
-| WebSocket `proxy` | phase 4, SPEC 19.5 | dial from the host |
+| WebSocket `proxy` | yes, SPEC 19.5 | the daemon dials `<ip>:<port>` from the host after waking the environment |
 | `policy/*`, `oauth/*`, WebSocket `control` | 501 | |
 
 Verified live on 2026-10-21 with the official CLI against pookad: `ls`, `create`,
@@ -143,6 +143,7 @@ How the `pooka` CLI maps onto the API (internal/backend/httpapi):
 | `sessions ls`, `sessions kill`, `attach` | `GET .../exec` (JSON), `POST .../exec/{id}/kill`, WebSocket `GET .../exec/{id}` |
 | `ports`, `ports --watch` | WebSocket `GET .../ports/watch`; without `--watch` the first `port_list` only |
 | `watch` | WebSocket `GET .../fs/watch` with one `watch` message |
+| `proxy` | WebSocket `GET .../proxy` with one init message per accepted local connection |
 | `push` | `PUT .../fs/write`, then `POST .../fs/chown` to `pooka:pooka` |
 | `pull` | `GET .../fs/read` |
 | `checkpoint` | `POST .../checkpoint` stream, then `GET .../checkpoints` for the id |

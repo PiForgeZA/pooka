@@ -180,7 +180,7 @@ func (a *App) Root() *cobra.Command {
 		a.pushCmd(), a.pullCmd(),
 		a.checkpointCmd(), a.restoreCmd(),
 		a.startCmd(), a.stopCmd(), a.destroyCmd(), a.useCmd(),
-		a.urlCmd(), a.idleCmd(), a.servicesCmd(), a.sessionsCmd(), a.attachCmd(), a.portsCmd(), a.watchCmd(),
+		a.urlCmd(), a.idleCmd(), a.servicesCmd(), a.sessionsCmd(), a.attachCmd(), a.portsCmd(), a.watchCmd(), a.proxyCmd(),
 		a.ipCmd(), a.sshProxyCmd(), a.sshConfigCmd(),
 		a.setupCmd(), a.updateCmd(), a.versionCmd(),
 	)

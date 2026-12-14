@@ -134,6 +134,12 @@ slice 2.
 
 ### 5. TCP proxy
 
+Built on 2026-12-14 on branch `feat/phase-4-proxy` (worktree
+`.worktrees/phase-4-proxy`), on top of `feat/phase-4-watch`. Unit tests pass with
+`-race`, including a real TCP echo through the daemon handler and through the CLI
+listener. Not verified live: the daemon could not be deployed in that session, and
+the proxy has no SSH path. Step 3, the `sprite proxy 5432` probe, is still open.
+
 1. Daemon handler: read the init message, validate `host`, wake through the proxy
    package's existing start-once logic (export it or move it to the daemon), dial,
    relay with `io.Copy` both ways.

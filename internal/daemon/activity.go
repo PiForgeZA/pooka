@@ -35,6 +35,7 @@ var activityPatterns = map[string]bool{
 	"POST /v1/sprites/{name}/services/{svc}/stop":         true,
 	"POST /v1/sprites/{name}/services/{svc}/restart":      true,
 	"POST /pooka/v1/sprites/{name}/services/{svc}/signal": true,
+	"GET /v1/sprites/{name}/proxy":                        true, // a TCP proxy connection (SPEC 19.5)
 	"DELETE /pooka/v1/sprites/{name}/services/{svc}":      true,
 }
 
