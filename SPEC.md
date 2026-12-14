@@ -186,7 +186,7 @@ Each command maps to `pct` calls on the host over SSH. The table gives the mappi
 | `pooka exec --keep <d>`, `pooka console --keep <d>`, `pooka sessions ls\|kill`, `pooka attach <name> <id>` | Section 19.2. Daemon transport only. |
 | `pooka ports <name> [--watch]` | Section 19.3. |
 | `pooka watch <name> <path>...` | Section 19.4. |
-| `pooka proxy` | Section 19.5. Phase 4, planned. |
+| `pooka proxy <name> <local>[:<remote>]...` | Section 19.5. Daemon transport only. |
 | `pooka ssh-config [--install]` | Print the `Host *.pooka` entry for `~/.ssh/config`: user `pooka`, the ProxyCommand above, `StrictHostKeyChecking accept-new`, a known_hosts file next to the config. `--install` appends it once. `pooka setup` offers the same. `destroy` removes the environment's known_hosts entry. |
 
 Rules:
@@ -293,11 +293,13 @@ and docs/sprites-api/README.md for the endpoint map and the compatibility probe.
   list, get, restore; exec over WebSocket with TTY, stdin and resize; exec over HTTP
   POST with framed output; filesystem read, write, list and chown; session list,
   kill and attach (section 19.2); services list, get, create, start, stop, restart
-  and logs (section 19.1); ports watch (section 19.3); file watch (section 19.4).
+  and logs (section 19.1); ports watch (section 19.3); file watch (section 19.4);
+  TCP proxy (section 19.5).
 - pooka extensions under `/pooka/v1`, for the `pooka` CLI only (ADR 0005): create
   with `cores`, `memory_mb`, `disk_gb` and `ssh_pubkey`; start; stop; delete
   checkpoint; delete and signal a service. docs/sprites-api/README.md lists them.
-- Not implemented, returns 501: policies, OAuth connections, proxy.
+- Not implemented, returns 501: policies, OAuth connections, the `control`
+  channel.
 - Exec sessions can outlive their client and take new clients, section 19.2.
 - Status mapping: running is `running`; stopped is `cold`. No `warm`.
 - `url` is the phase 3 URL, section 18, when the proxy is enabled. Without the proxy
@@ -589,14 +591,24 @@ the scripts directly; over the daemon the CLI calls the endpoints above.
 
 ### 19.5 TCP proxy
 
-- WebSocket `GET /v1/sprites/{name}/proxy`. The first text message is
-  `{"host":"localhost","port":5432}`. `host` must be empty, `localhost` or
-  `127.0.0.1`; it means the environment. Any other host gets 400. pookad wakes a
-  stopped environment as in section 18.3, dials `<ip>:<port>`, then relays binary
-  frames both ways.
-- CLI: `pooka proxy <name> <local>[:<remote>]...` listens on `127.0.0.1:<local>` and
-  opens one WebSocket per accepted connection. Daemon transport only. Over SSH the
-  CLI prints the `ssh -L` command to use instead.
+- WebSocket `GET /v1/sprites/{name}/proxy`. An unknown environment answers 404
+  before the upgrade. The first text message is `{"host":"localhost","port":5432}`
+  and must arrive within 10 s. `host` must be empty, `localhost`, `127.0.0.1` or
+  `::1`; it means the environment. Any other host, a port outside 1 to 65535 or a
+  malformed message closes the socket with code 1008 and a reason. pookad wakes a
+  stopped environment as in section 18.3 through the same start-once code as the
+  URL proxy, dials `<ip>:<port>`, then relays binary frames both ways. A dial
+  failure closes with code 1011 and the reason, for example `nothing listens on
+  port 9 in dev1`. The tunnel ends when either side closes.
+- A tunnel is activity for idle stop when it opens and when it ends. While it is
+  open the TCP connection inside the environment blocks idle stop (section 18.5).
+- CLI: `pooka proxy <name> <local>[:<remote>]...` listens on `127.0.0.1:<local>`
+  for each mapping and opens one WebSocket per accepted connection. A single
+  number maps the same port on both sides. Local port `0` picks a free port. The
+  command prints each listener, then runs until Ctrl-C. A rejected tunnel prints
+  the daemon's reason on stderr and closes that connection only. Daemon transport
+  only: over SSH the command fails and prints the `ssh -N -L <local>:localhost:<remote>
+  <name>.pooka` command to use instead.
 - The `control` channel stays 501.
 
 ### 19.6 Backend changes

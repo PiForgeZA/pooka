@@ -34,6 +34,9 @@ type Server struct {
 	Now func() time.Time
 	// PortsPoll is the ports watch snapshot interval (SPEC 19.3). 0 means 1 s.
 	PortsPoll time.Duration
+	// TCP connects to a port inside an environment for the TCP proxy (SPEC
+	// 19.5), waking it first. nil answers 501.
+	TCP TCPDialer
 
 	mu       sync.Mutex
 	nextID   int
@@ -77,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sprites/{name}/exec/{id}", s.execAttach)   // WebSocket attach (SPEC 19.2)
 	mux.HandleFunc("GET /v1/sprites/{name}/ports/watch", s.portsWatch) // WebSocket (SPEC 19.3)
 	mux.HandleFunc("GET /v1/sprites/{name}/fs/watch", s.fsWatch)       // WebSocket (SPEC 19.4)
+	mux.HandleFunc("GET /v1/sprites/{name}/proxy", s.tcpProxy)         // WebSocket (SPEC 19.5)
 
 	mux.HandleFunc("GET /v1/sprites/{name}/fs/read", s.fsRead)
 	mux.HandleFunc("PUT /v1/sprites/{name}/fs/write", s.fsWrite)

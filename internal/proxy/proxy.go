@@ -233,16 +233,39 @@ func (p *Proxy) lookup(ctx context.Context, name string, fresh bool) (backend.En
 	return env, err
 }
 
-// ready returns the target URL once port Port answers. A stopped environment is
-// started first; one start runs per name and other requests wait for it. A
-// running environment that does not answer fails at once.
+// ready returns the target URL once the HTTP port answers.
 func (p *Proxy) ready(ctx context.Context, env backend.Env) (*url.URL, error) {
+	conn, addr, err := p.connect(ctx, env, 0)
+	if err != nil {
+		return nil, err
+	}
+	conn.Close()
+	return &url.URL{Scheme: "http", Host: addr}, nil
+}
+
+// Connect dials a port inside the environment for the TCP proxy (SPEC 19.5).
+// A stopped environment is started first. Port 0 means the HTTP port.
+func (p *Proxy) Connect(ctx context.Context, name string, port int) (net.Conn, error) {
+	p.init()
+	env, err := p.lookup(ctx, name, false)
+	if err != nil {
+		return nil, err
+	}
+	conn, _, err := p.connect(ctx, env, port)
+	return conn, err
+}
+
+// connect returns a connection to port, or to the HTTP port when port is 0,
+// and its address. A stopped environment is started first; one start runs per
+// name and other requests wait for it. A running environment that does not
+// answer fails at once.
+func (p *Proxy) connect(ctx context.Context, env backend.Env, port int) (net.Conn, string, error) {
 	woke := false
 	if env.Status != "running" {
 		if err := p.start(ctx, env.Name); err != nil {
 			// Someone else may have started it between the lookup and now.
 			if fresh, lerr := p.lookup(ctx, env.Name, true); lerr != nil || fresh.Status != "running" {
-				return nil, fmt.Errorf("start: %w", err)
+				return nil, "", fmt.Errorf("start: %w", err)
 			}
 		}
 		woke = true
@@ -252,28 +275,30 @@ func (p *Proxy) ready(ctx context.Context, env backend.Env) (*url.URL, error) {
 		if env.IP == "" || env.Status != "running" {
 			var err error
 			if env, err = p.lookup(ctx, env.Name, true); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			if env.IP == "" && !woke {
-				return nil, fmt.Errorf("%s is running but has no IP address yet", env.Name)
+				return nil, "", fmt.Errorf("%s is running but has no IP address yet", env.Name)
 			}
 		}
-		port := p.portFor(env)
+		target, hint := port, ""
+		if port == 0 {
+			target, hint = p.portFor(env), p.portHint(env)
+		}
 		if env.IP != "" {
-			addr := net.JoinHostPort(env.IP, fmt.Sprint(port))
+			addr := net.JoinHostPort(env.IP, fmt.Sprint(target))
 			if conn, err := p.Dial(ctx, "tcp", addr); err == nil {
-				conn.Close()
-				return &url.URL{Scheme: "http", Host: addr}, nil
+				return conn, addr, nil
 			} else if !woke {
-				return nil, fmt.Errorf("nothing listens on port %d in %s%s: %w", port, env.Name, p.portHint(env), err)
+				return nil, "", fmt.Errorf("nothing listens on port %d in %s%s: %w", target, env.Name, hint, err)
 			}
 		}
 		if p.Now().After(deadline) {
-			return nil, fmt.Errorf("%s started but port %d%s did not answer within %s", env.Name, port, p.portHint(env), p.StartWait)
+			return nil, "", fmt.Errorf("%s started but port %d%s did not answer within %s", env.Name, target, hint, p.StartWait)
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, "", ctx.Err()
 		case <-time.After(p.Poll):
 		}
 	}
