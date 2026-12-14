@@ -606,8 +606,11 @@ the scripts directly; over the daemon the CLI calls the endpoints above.
   for each mapping and opens one WebSocket per accepted connection. A single
   number maps the same port on both sides. Local port `0` picks a free port. The
   command prints each listener, then runs until Ctrl-C. A rejected tunnel prints
-  the daemon's reason on stderr and closes that connection only. Daemon transport
-  only: over SSH the command fails and prints the `ssh -N -L <local>:localhost:<remote>
+  the daemon's reason on stderr and closes that connection only. A local client
+  that stops sending still gets the answer: the inside gets a half-close, and the
+  tunnel ends when the inside stops sending. The first argument is always the
+  name: with an active environment from `pooka use`, pass it as `-n <name>`.
+  Daemon transport only: over SSH the command fails and prints the `ssh -N -L <local>:localhost:<remote>
   <name>.pooka` command to use instead.
 - The `control` channel stays 501.
 

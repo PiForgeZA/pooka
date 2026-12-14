@@ -48,9 +48,11 @@ func (s *Server) tcpProxy(w http.ResponseWriter, r *http.Request) {
 		_ = c.Close(code, truncateReason(reason))
 	}
 
-	rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
-	typ, data, err := c.Read(rctx)
-	rcancel()
+	// A close with a reason must go out before the read context expires,
+	// because an expired read context drops the socket without a close frame.
+	slow := time.AfterFunc(10*time.Second, func() { reject(websocket.StatusPolicyViolation, "no init message within 10 s") })
+	typ, data, err := c.Read(ctx)
+	slow.Stop()
 	var init proxyInit
 	if err != nil || typ != websocket.MessageText || json.Unmarshal(data, &init) != nil {
 		reject(websocket.StatusPolicyViolation, `the first message must be {"host":"localhost","port":N}`)
@@ -68,6 +70,7 @@ func (s *Server) tcpProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, err := s.TCP.Connect(ctx, name, init.Port)
 	if err != nil {
+		s.Log.Printf("proxy: %s port %d: %v", name, init.Port, err)
 		reject(websocket.StatusInternalError, err.Error())
 		return
 	}
@@ -77,15 +80,35 @@ func (s *Server) tcpProxy(w http.ResponseWriter, r *http.Request) {
 	_ = c.Close(websocket.StatusNormalClosure, "")
 }
 
-// relay copies both ways and returns when either side ends.
-func relay(a, b net.Conn) {
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(a, b); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(b, a); done <- struct{}{} }()
-	<-done
-	a.Close()
-	b.Close()
-	<-done
+type closeWriter interface{ CloseWrite() error }
+
+// relay copies both ways. When the client stops sending, the inside gets a
+// half-close and may still answer; the tunnel ends when the inside stops
+// sending or either side fails. WebSocket frames carry no half-close, so the
+// inside's end is the end of the tunnel.
+func relay(ws, inside net.Conn) {
+	toInside := make(chan error, 1)
+	fromInside := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(inside, ws)
+		if cw, ok := inside.(closeWriter); ok && err == nil {
+			_ = cw.CloseWrite()
+		}
+		toInside <- err
+	}()
+	go func() {
+		_, err := io.Copy(ws, inside)
+		fromInside <- err
+	}()
+	select {
+	case <-fromInside:
+	case err := <-toInside:
+		if err == nil { // the client half-closed; wait for the answer
+			<-fromInside
+		}
+	}
+	ws.Close()
+	inside.Close()
 }
 
 // truncateReason keeps a close reason inside the 123-byte limit.

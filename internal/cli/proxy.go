@@ -44,7 +44,8 @@ func (a *App) proxyCmd() *cobra.Command {
 		Long: `Listens on 127.0.0.1:<local> for each mapping and forwards every connection to
 <remote> inside the environment through the daemon. A single number maps the same
 port on both sides. A local port of 0 picks a free port. A stopped environment is
-started by the first connection.`,
+started by the first connection. The first argument is the environment name; with
+an active environment from "pooka use", pass it as -n <name>.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, rest, err := a.envName(cmd, args)
@@ -99,7 +100,19 @@ func (a *App) serveProxy(ctx context.Context, tp backend.TCPProxier, name string
 		listeners = append(listeners, ln)
 		fmt.Fprintf(a.Out, "listening on %s -> %s:%d\n", ln.Addr(), name, m.remote)
 	}
+	// Open tunnels are closed when the command ends.
 	var wg sync.WaitGroup
+	var liveMu sync.Mutex
+	live := map[net.Conn]struct{}{}
+	track := func(c net.Conn, on bool) {
+		liveMu.Lock()
+		defer liveMu.Unlock()
+		if on {
+			live[c] = struct{}{}
+		} else {
+			delete(live, c)
+		}
+	}
 	for i, ln := range listeners {
 		remote := maps[i].remote
 		wg.Add(1)
@@ -116,10 +129,14 @@ func (a *App) serveProxy(ctx context.Context, tp backend.TCPProxier, name string
 					defer conn.Close()
 					inside, err := tp.ProxyTCP(ctx, name, remote)
 					if err != nil {
-						warn("%s:%d: %v", name, remote, err)
+						if ctx.Err() == nil {
+							warn("%s:%d: %v", name, remote, err)
+						}
 						return
 					}
-					if err := relayConns(conn, inside); err != nil {
+					track(inside, true)
+					defer track(inside, false)
+					if err := relayConns(conn, inside); err != nil && ctx.Err() == nil {
 						warn("%s:%d: %v", name, remote, err)
 					}
 				}()
@@ -130,20 +147,34 @@ func (a *App) serveProxy(ctx context.Context, tp backend.TCPProxier, name string
 	for _, ln := range listeners {
 		ln.Close()
 	}
+	liveMu.Lock()
+	for c := range live {
+		c.Close()
+	}
+	liveMu.Unlock()
 	wg.Wait()
 	return nil
 }
 
-// relayConns copies both ways until either side ends. It returns the error
-// that ended the inside connection when the daemon rejected the tunnel.
+// relayConns copies both ways. A local client that stops sending still gets
+// the answer: the tunnel ends when the inside stops sending or either side
+// fails. It returns the error that ended the tunnel, such as the daemon's
+// reason for rejecting it.
 func relayConns(local, inside net.Conn) error {
-	done := make(chan error, 2)
-	go func() { _, err := io.Copy(local, inside); done <- err }()
-	go func() { _, _ = io.Copy(inside, local); done <- nil }()
-	err := <-done
+	fromInside := make(chan error, 1)
+	toInside := make(chan error, 1)
+	go func() { _, err := io.Copy(local, inside); fromInside <- err }()
+	go func() { _, err := io.Copy(inside, local); toInside <- err }()
+	var err error
+	select {
+	case err = <-fromInside:
+	case err = <-toInside:
+		if err == nil { // the local client half-closed; wait for the answer
+			err = <-fromInside
+		}
+	}
 	local.Close()
 	inside.Close()
-	<-done
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) && !strings.Contains(err.Error(), "StatusNormalClosure") {
 		return err
 	}

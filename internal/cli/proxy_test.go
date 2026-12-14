@@ -28,6 +28,7 @@ func (f *tcpFake) ProxyTCP(_ context.Context, name string, port int) (net.Conn, 
 			if err != nil {
 				return
 			}
+			time.Sleep(100 * time.Millisecond) // the answer comes after the client's half-close
 			if _, err := b.Write([]byte(strings.ToUpper(string(buf[:n])))); err != nil {
 				return
 			}
@@ -72,6 +73,7 @@ func TestProxyCommand(t *testing.T) {
 	if _, err := conn.Write([]byte("ping")); err != nil {
 		t.Fatal(err)
 	}
+	_ = conn.(*net.TCPConn).CloseWrite() // a client that is done sending still gets the answer
 	buf := make([]byte, 64)
 	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	n, err := conn.Read(buf)
