@@ -19,6 +19,7 @@ type fakeBackend struct {
 	envs       []backend.Env
 	code       int
 	lastCreate backend.CreateOptions
+	portPolls  int
 }
 
 func (f *fakeBackend) rec(s string) { f.calls = append(f.calls, s) }

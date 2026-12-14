@@ -100,6 +100,11 @@ CLI probe, was not run.
 
 ### 3. Ports watch
 
+Built on 2026-12-14 on branch `feat/phase-4-ports` (worktree
+`.worktrees/phase-4-ports`), on top of `feat/phase-4-sessions`. Unit tests pass with
+`-race`; `pooka ports` and `--watch` verified live over SSH (docs/benchmarks.md). The
+daemon stream is unverified live for the same reason as slice 2.
+
 1. `Backend.Ports` in LXC: `ss -Hltnp` through `Exec` as root; parser with real
    output from the host as a test fixture (the probe output in ADR 0011 context is
    one sample: `LISTEN 0 5 0.0.0.0:8123 0.0.0.0:* users:(("python3",pid=535,fd=3))`).

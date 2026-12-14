@@ -32,12 +32,16 @@ type Server struct {
 	IdleTimeout time.Duration
 	// Now returns the current time. Tests set it; nil means time.Now.
 	Now func() time.Time
+	// PortsPoll is the ports watch snapshot interval (SPEC 19.3). 0 means 1 s.
+	PortsPoll time.Duration
 
 	mu       sync.Mutex
 	nextID   int
 	sessions map[string]*session
 	activity map[string]time.Time // last activity per environment
-	started  time.Time
+	// portWatches holds one poll loop per environment with watchers.
+	portWatches map[string]*portWatch
+	started     time.Time
 }
 
 // New returns a server with sane defaults.
@@ -70,7 +74,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sprites/{name}/exec", s.execGet) // WebSocket upgrade or session list
 	mux.HandleFunc("POST /v1/sprites/{name}/exec", s.execPost)
 	mux.HandleFunc("POST /v1/sprites/{name}/exec/{id}/kill", s.killSession)
-	mux.HandleFunc("GET /v1/sprites/{name}/exec/{id}", s.execAttach) // WebSocket attach (SPEC 19.2)
+	mux.HandleFunc("GET /v1/sprites/{name}/exec/{id}", s.execAttach)   // WebSocket attach (SPEC 19.2)
+	mux.HandleFunc("GET /v1/sprites/{name}/ports/watch", s.portsWatch) // WebSocket (SPEC 19.3)
 
 	mux.HandleFunc("GET /v1/sprites/{name}/fs/read", s.fsRead)
 	mux.HandleFunc("PUT /v1/sprites/{name}/fs/write", s.fsWrite)

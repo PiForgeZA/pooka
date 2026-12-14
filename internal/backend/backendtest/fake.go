@@ -37,6 +37,30 @@ type Fake struct {
 	Svcs map[string][]backend.Service
 	// Logs are the lines ServiceLogs streams for every service.
 	Logs []backend.LogLine
+	// Listeners is what Ports reports per environment; tests change it between
+	// polls. PortsErr makes Ports fail for a name.
+	Listeners map[string][]backend.Port
+	PortsErr  map[string]error
+}
+
+func (f *Fake) Ports(_ context.Context, name string) ([]backend.Port, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.Envs[name]; !ok {
+		return nil, backend.ErrNotFound
+	}
+	f.Calls = append(f.Calls, "ports "+name)
+	if err := f.PortsErr[name]; err != nil {
+		return nil, err
+	}
+	return append([]backend.Port{}, f.Listeners[name]...), nil
+}
+
+// SetListeners replaces the listeners of an environment for the next poll.
+func (f *Fake) SetListeners(name string, ports []backend.Port) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Listeners[name] = ports
 }
 
 // New returns a Fake with dev1 running, dev2 stopped and one checkpoint on dev1.
@@ -51,6 +75,7 @@ func New() *Fake {
 		Established: map[string]bool{},
 		Gets:        map[string]int{},
 		Svcs:        map[string][]backend.Service{},
+		Listeners:   map[string][]backend.Port{},
 		Logs: []backend.LogLine{
 			{Time: time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC), Stream: "stdout", Data: "started\n"},
 			{Time: time.Date(2026, 11, 19, 8, 0, 1, 0, time.UTC), Stream: "stderr", Data: "warning\n"},
