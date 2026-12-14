@@ -19,7 +19,7 @@ func (a *App) watchCmd() *cobra.Command {
 		Long: `Streams create, modify, delete, rename and attrib events for the paths. A
 relative path is under /home/pooka. The first argument is the environment name;
 with an active environment from "pooka use", pass it as -n <name>.`,
-		Args:  cobra.MinimumNArgs(1),
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, rest, err := a.envName(cmd, args)
 			if err != nil {
