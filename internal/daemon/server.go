@@ -76,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sprites/{name}/fs/list", s.fsList)
 	mux.HandleFunc("POST /v1/sprites/{name}/fs/chown", s.fsChown)
 
+	s.serviceRoutes(mux)
 	s.pookaRoutes(mux)
 
 	mux.HandleFunc("/v1/", s.notImplemented)
@@ -124,7 +125,7 @@ func writeBackendError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, backend.ErrExists):
 		writeError(w, http.StatusConflict, err.Error())
-	case strings.Contains(err.Error(), "invalid name"):
+	case errors.Is(err, backend.ErrInvalid), strings.Contains(err.Error(), "invalid name"):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error())

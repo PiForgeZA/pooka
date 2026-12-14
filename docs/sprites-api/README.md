@@ -93,8 +93,12 @@ Query parameters on the exec path: `cmd` (repeated), `path`, `stdin`, `tty`, `en
 | `GET .../fs/read`, `PUT .../fs/write`, `GET .../fs/list` | yes | `Backend.Exec` as root |
 | `POST .../fs/chown` | yes; `uid` and `gid` take a number or a name | `Backend.Exec` as root |
 | `fs/chmod`, `copy`, `delete`, `rename` | later | |
-| `policy/*`, `services/*`, `oauth/*` | 501 | phases 3 and 4 |
-| WebSocket `proxy`, `control`, `ports/watch`, `fs/watch`, `exec/{id}` attach | later | |
+| `GET .../services`, `GET`/`PUT .../services/{svc}`, `POST .../start`, `.../stop`, `.../restart` (ndjson), `GET .../logs` (ndjson) | yes, SPEC 19.1 | systemd units inside the environment through `Backend.Exec`; `log_files` is absent from `complete` because the log is the journal |
+| WebSocket `exec/{id}` attach | phase 4, SPEC 19.2 | sessions kept in daemon memory |
+| WebSocket `ports/watch` | phase 4, SPEC 19.3 | `ss` inside the environment, polled |
+| WebSocket `fs/watch` | phase 4, SPEC 19.4 | `inotifywait` inside the environment |
+| WebSocket `proxy` | phase 4, SPEC 19.5 | dial from the host |
+| `policy/*`, `oauth/*`, WebSocket `control` | 501 | |
 
 Verified live on 2026-10-21 with the official CLI against pookad: `ls`, `create`,
 `info`, `exec --stdin`, `exec --tty`, `exec --http-post`, `checkpoint create`,
@@ -120,6 +124,8 @@ They use the same bearer token. The official `sprite` CLI never calls them.
 | `PUT /pooka/v1/sprites/{name}/settings` | `{"url_auth","idle_timeout"}`; an empty field keeps its value (ADR 0008, 0009) | 200, SpriteResponse |
 | `DELETE /pooka/v1/sprites/{name}/checkpoints/{id}` | none | 204 |
 | `GET` and `POST /pooka/v1/sprites/{name}/exec` | same protocol and query as the Sprites exec, plus `root=true` to run as root | as the Sprites exec |
+| `DELETE /pooka/v1/sprites/{name}/services/{svc}` | none; 409 while another service needs it | 204 |
+| `POST /pooka/v1/sprites/{name}/services/{svc}/signal` | `{"signal":"TERM"}`, default TERM | 200, ServiceResponse |
 
 Errors use the same `{"error": "..."}` shape and codes as the Sprites endpoints:
 400, 401, 404, 409, 500.
@@ -140,6 +146,8 @@ How the `pooka` CLI maps onto the API (internal/backend/httpapi):
 | `checkpoint rm` | pooka extension |
 | `restore` | `POST .../checkpoints/{id}/restore` stream |
 
+| `services ls\|create\|start\|stop\|restart\|logs` | the Sprites services endpoints; `create` sends `duration` from `--duration` |
+| `services rm` | pooka extension |
 | `url --auth` | `PUT /v1/sprites/{name}` with `url_settings` |
 | `idle` | `PUT /pooka/v1/sprites/{name}/settings` |
 | `ip`, `ssh-proxy` | `GET /v1/sprites/{name}`; `ssh-proxy` adds `POST /pooka/v1/sprites/{name}/start` when stopped, then connects to port 22 itself |

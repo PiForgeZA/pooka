@@ -140,3 +140,50 @@ code change was needed.
 The CA does not change with the domain, so clients keep their `ca.pem`. Only
 `daemon_url` moves, and `pooka setup` does that. One cosmetic gap: before setup reads
 the host's domain, it still prints the sslip default in its explanation line.
+
+## 2026-11-19, services (phase 4 slice 1) over SSH
+
+Environment `p4-svc` from template 9001. Every command ran with `--transport ssh`
+from the dev box, so each number includes SSH round trips that the daemon does not pay.
+
+| Operation | Time | Note |
+|---|---|---|
+| `services create web --http-port 8000 -- python3 -m http.server 8000` | 3.8 s | list for the port check, the put script, then `pct set` for the description, about 2 s |
+| `services ls` with three services | 0.97 s | one list script run |
+| `pooka start`, then all services running | 2.7 s to start; services up within 3 s | systemd starts enabled units in dependency order |
+
+Findings: a command that does not exist settles in `auto-restart` with status 127
+and is reported as `failed` with the restart count. journald records no stream, so a
+service's stderr lines arrive as `stdout`. Deleting the three services left no unit,
+no definition and no `http_port` in the description.
+
+## 2026-12-07, services over the daemon
+
+Dev pookad from the same branch on the host, template 9001, environment `p4-svc`
+with `web` (`python3 -m http.server 8000`, `http_port` 8000) and `worker` (needs
+`web`). Wall-clock from the dev box over `https://api.pooka.piforge.internal`.
+
+| Operation | Time | Note |
+|---|---|---|
+| `create p4-svc` | 8.5 s | unchanged |
+| `services create web --http-port 8000` | 3.7 s | includes the `pct set` for the description |
+| `services create worker --needs web` | 2.4 s | no description write |
+| `services stop`, `start` | 2.1 s each | |
+| `services restart` | 2.9 s | |
+| `services delete web` (last one, held the port) | 3.7 s | clears `http_port` with `pct set` |
+| URL request through the proxy | 1.4 s first, then under 0.1 s | the first request takes the cookie redirect |
+
+Checks that passed: the proxy served the `http.server` listing on port 8000 and
+the `web` log showed the request from the host; `GET /v1/sprites/p4-svc` carried
+`pooka.http_port: 8000` while `web` existed and no port after the delete, and the
+502 text named port 8080 again; stop of `web` also stopped `worker`; the raw
+ndjson streams had the SPEC 19.1 shape (`stopping`, `stopped` with `exit_code`
+15 after TERM, `started`, `stdout` lines during the window, `complete`); `logs`
+with `lines=2&duration=3` returned the two last lines, then the live ones; a bad
+service name answered 400 and an unknown one 404; `signal HUP` restarted the
+worker within the auto-restart rules; a delete of `web` while `worker` needed it
+answered 409.
+
+Found and fixed in that session: the signal answer carried only the service name
+and the state. The control script now prints the definition too, so every
+control answer has the full ServiceResponse shape.

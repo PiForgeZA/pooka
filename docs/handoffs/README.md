@@ -26,3 +26,4 @@ Sections: State, Facts needed to continue, Next steps in order, Suggested skills
 | [0007](0007-phase-3-built-and-verified.md) | Phase 3 built and verified live (done, merged as #7) |
 | [0008](0008-ssh-by-name.md) | SSH by name: ssh-proxy, ssh-config, ip (done, merged as #8, released in v0.4.0) |
 | [0009](0009-post-v0.4.0-follow-ups.md) | Follow-ups after v0.4.0: custom domain test, live cert renewal, URLs in ls, sprite url check, activity refactor, tunnel ADR, `pooka upgrade` |
+| [0010](0010-phase-4-plan.md) | Phase 4 plan: services, exec sessions, ports watch, file watch, TCP proxy; ADR 0011 proposed |
