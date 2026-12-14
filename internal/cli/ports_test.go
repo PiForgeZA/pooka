@@ -40,13 +40,14 @@ func TestPortsCommand(t *testing.T) {
 	// --watch over a backend without a stream polls and diffs; the context ends it.
 	out.Reset()
 	fb.portPolls = 0
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	a.PortsPoll = 10 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	if code := a.Execute(ctx, []string{"ports", "dev1", "--watch"}); code != 0 {
 		t.Fatalf("watch: %d %s", code, errb)
 	}
 	s = out.String()
-	if !strings.Contains(s, "opened 3000") || !strings.Contains(s, "closed 25") {
+	if !strings.Contains(s, "listen 22") || !strings.Contains(s, "opened 3000") || !strings.Contains(s, "closed 25") {
 		t.Errorf("watch output:\n%s", s)
 	}
 }

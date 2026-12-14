@@ -20,7 +20,7 @@ func TestPortsAndWatch(t *testing.T) {
 	if err != nil || len(ports) != 2 {
 		t.Fatalf("ports: %v %+v", err, ports)
 	}
-	if ports[0].Port != 22 || ports[0].URL != "http://10.0.0.5:22" || ports[0].PID != 519 || !ports[1].Loopback || ports[1].URL != "" {
+	if ports[0].Port != 22 || ports[0].URL != "http://10.0.0.5:22" || ports[0].PID != 519 || ports[0].Process != "sshd" || ports[0].Loopback || !ports[1].Loopback || ports[1].URL != "" {
 		t.Errorf("ports: %+v", ports)
 	}
 

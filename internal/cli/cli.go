@@ -53,6 +53,8 @@ type App struct {
 	ActiveEnv func() string
 	// OpenURL opens a URL in the browser. nil means the platform opener.
 	OpenURL func(u string) error
+	// PortsPoll is the `ports --watch` interval over SSH (SPEC 19.3). 0 means 1 s.
+	PortsPoll time.Duration
 	// Executable returns the path of the running binary for `pooka update`.
 	// nil means os.Executable with symlinks resolved. Tests point at a file.
 	Executable func() (string, error)

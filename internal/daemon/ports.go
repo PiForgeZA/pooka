@@ -19,17 +19,20 @@ import (
 // defaultPortsPoll is the snapshot interval.
 const defaultPortsPoll = time.Second
 
-// portWatch is the shared state of one environment's loop.
+// portWatch is the shared state of one environment's loop. When the loop ends
+// in error it sets err, closes every subscriber channel and leaves the map, so
+// a watcher wakes up and a new watcher starts a new loop.
 type portWatch struct {
 	subs   map[chan backend.PortEvent]struct{}
 	last   []backend.Port
 	primed bool // last holds a snapshot
 	cancel context.CancelFunc
+	err    error
 }
 
 // subscribePorts adds a watcher and starts the loop when it is the first. A
 // watcher that joins a running loop gets the current snapshot at once.
-func (s *Server) subscribePorts(name string) (<-chan backend.PortEvent, func()) {
+func (s *Server) subscribePorts(name string) (<-chan backend.PortEvent, *portWatch, func()) {
 	ch := make(chan backend.PortEvent, 64)
 	s.mu.Lock()
 	if s.portWatches == nil {
@@ -47,15 +50,25 @@ func (s *Server) subscribePorts(name string) (<-chan backend.PortEvent, func()) 
 		ch <- backend.PortEvent{Type: "port_list", Ports: append([]backend.Port{}, w.last...)}
 	}
 	s.mu.Unlock()
-	return ch, func() {
+	return ch, w, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if _, ok := w.subs[ch]; !ok {
+			return // the loop already closed it
+		}
 		delete(w.subs, ch)
 		if len(w.subs) == 0 && s.portWatches[name] == w {
 			w.cancel()
 			delete(s.portWatches, name)
 		}
 	}
+}
+
+// watchErr returns the error that ended the loop a channel belonged to.
+func (s *Server) watchErr(w *portWatch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return w.err
 }
 
 // broadcast sends one event to every subscriber without blocking the loop: a
@@ -83,14 +96,19 @@ func (s *Server) pollPorts(ctx context.Context, name string, w *portWatch) {
 			if ctx.Err() != nil {
 				return
 			}
-			s.broadcastPorts(w, backend.PortEvent{Type: "error", Message: err.Error()})
-			// The loop ends; the watchers close on the error. A new watcher
-			// starts a new loop.
+			// The loop ends. Closing the channels wakes every watcher, which
+			// reads w.err; the map entry goes so a new watcher starts a new loop.
 			s.mu.Lock()
+			w.err = err
+			for ch := range w.subs {
+				close(ch)
+				delete(w.subs, ch)
+			}
 			if s.portWatches[name] == w {
 				delete(s.portWatches, name)
 			}
 			s.mu.Unlock()
+			w.cancel()
 			return
 		}
 		s.mu.Lock()
@@ -116,19 +134,26 @@ func (s *Server) pollPorts(ctx context.Context, name string, w *portWatch) {
 	}
 }
 
-// portMessage is the Sprites PortNotificationMessage.
+// portMessage is the Sprites PortNotificationMessage, plus two pooka fields:
+// the process name from ss and whether the port is loopback-only, which an
+// empty address alone cannot tell (an environment without a known IP has
+// empty addresses too).
 type portMessage struct {
-	Type    string `json:"type"`
-	Port    int    `json:"port"`
-	Address string `json:"address"`
-	PID     int    `json:"pid"`
+	Type     string `json:"type"`
+	Port     int    `json:"port"`
+	Address  string `json:"address"`
+	PID      int    `json:"pid"`
+	Process  string `json:"process,omitempty"`
+	Loopback bool   `json:"loopback,omitempty"`
 }
 
 func portMsg(typ string, env backend.Env, p backend.Port) portMessage {
-	return portMessage{Type: typ, Port: p.Port, Address: backend.PortURL(env, p), PID: p.PID}
+	return portMessage{Type: typ, Port: p.Port, Address: backend.PortURL(env, p), PID: p.PID, Process: p.Process, Loopback: p.Loopback}
 }
 
-// portsWatch serves WebSocket GET /v1/sprites/{name}/ports/watch.
+// portsWatch serves WebSocket GET /v1/sprites/{name}/ports/watch. Addresses use
+// the environment's IP, URL and http_port as of the connect; a change during a
+// long watch shows on the next connect.
 func (s *Server) portsWatch(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	env, err := s.Backend.Get(r.Context(), name)
@@ -156,7 +181,7 @@ func (s *Server) portsWatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	events, unsubscribe := s.subscribePorts(name)
+	events, pw, unsubscribe := s.subscribePorts(name)
 	defer unsubscribe()
 	var wmu sync.Mutex
 	send := func(v any) error {
@@ -171,7 +196,16 @@ func (s *Server) portsWatch(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case ev := <-events:
+		case ev, ok := <-events:
+			if !ok {
+				msg := "ports watch ended"
+				if err := s.watchErr(pw); err != nil {
+					msg = err.Error()
+				}
+				_ = send(map[string]string{"type": "error", "message": msg})
+				_ = c.Close(websocket.StatusInternalError, "ports watch ended")
+				return
+			}
 			var msg any
 			switch ev.Type {
 			case "port_list":
@@ -182,10 +216,6 @@ func (s *Server) portsWatch(w http.ResponseWriter, r *http.Request) {
 				msg = map[string]any{"type": "port_list", "ports": list}
 			case "port_opened", "port_closed":
 				msg = portMsg(ev.Type, env, ev.Ports[0])
-			case "error":
-				_ = send(map[string]string{"type": "error", "message": ev.Message})
-				_ = c.Close(websocket.StatusInternalError, "ports watch ended")
-				return
 			}
 			if err := send(msg); err != nil {
 				return

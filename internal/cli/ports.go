@@ -69,21 +69,36 @@ func pidString(pid int) string {
 	return strconv.Itoa(pid)
 }
 
-func (a *App) printPortEvent(env backend.Env, ev backend.PortEvent) {
-	for _, p := range ev.Ports {
-		verb := "opened"
-		if ev.Type == "port_closed" {
-			verb = "closed"
-		}
-		fmt.Fprintf(a.Out, "%s %d\t%s\t%s\t%s\n", verb, p.Port, orDash(pidString(p.PID)), orDash(p.Process), orDash(portAddress(env, p)))
+// printPortRows writes watch lines: one fixed-width row per port with a verb
+// in the first column, so the list and later events line up.
+func (a *App) printPortRows(env backend.Env, verb string, ports []backend.Port) {
+	for _, p := range ports {
+		fmt.Fprintf(a.Out, "%-6s %-6d %-6s %-16s %s\n", verb, p.Port, orDash(pidString(p.PID)), orDash(p.Process), orDash(portAddress(env, p)))
 	}
 }
 
+func (a *App) printPortEvent(env backend.Env, ev backend.PortEvent) {
+	verb := "opened"
+	if ev.Type == "port_closed" {
+		verb = "closed"
+	}
+	a.printPortRows(env, verb, ev.Ports)
+}
+
+// portsPoll is the SSH watch interval. Tests shorten it.
+func (a *App) portsPoll() time.Duration {
+	if a.PortsPoll > 0 {
+		return a.PortsPoll
+	}
+	return time.Second
+}
+
 func (a *App) watchPorts(ctx context.Context, env backend.Env) error {
+	fmt.Fprintf(a.Out, "%-6s %-6s %-6s %-16s %s\n", "EVENT", "PORT", "PID", "PROCESS", "ADDRESS")
 	if pw, ok := a.Backend.(backend.PortWatcher); ok {
 		return pw.WatchPorts(ctx, env.Name, func(ev backend.PortEvent) {
 			if ev.Type == "port_list" {
-				_ = a.printPorts(env, ev.Ports)
+				a.printPortRows(env, "listen", ev.Ports)
 				return
 			}
 			a.printPortEvent(env, ev)
@@ -93,14 +108,12 @@ func (a *App) watchPorts(ctx context.Context, env backend.Env) error {
 	if err != nil {
 		return err
 	}
-	if err := a.printPorts(env, last); err != nil {
-		return err
-	}
+	a.printPortRows(env, "listen", last)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(time.Second):
+		case <-time.After(a.portsPoll()):
 		}
 		cur, err := a.Backend.Ports(ctx, env.Name)
 		if err != nil {

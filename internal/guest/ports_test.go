@@ -37,6 +37,10 @@ func TestParseSS(t *testing.T) {
 			t.Errorf("port %d: got %+v want %+v", i, ports[i], want[i])
 		}
 	}
+	mixed := parseSS("LISTEN 0 1 127.0.0.1:80 0.0.0.0:* users:((\"a\",pid=1,fd=1))\nLISTEN 0 1 10.0.0.5:80 0.0.0.0:* users:((\"a\",pid=1,fd=2))\n")
+	if len(mixed) != 1 || mixed[0].Loopback || mixed[0].Address != "10.0.0.5" {
+		t.Errorf("loopback plus interface bind: %+v", mixed)
+	}
 	if len(parseSS("")) != 0 || len(parseSS("garbage\n")) != 0 {
 		t.Error("empty or bad output must give no ports")
 	}
