@@ -159,7 +159,7 @@ func TestExecPost(t *testing.T) {
 	}
 }
 
-func TestExecAttachNotSupported(t *testing.T) {
+func TestExecAttachUnknownSession(t *testing.T) {
 	ts, _ := newTestServer(t)
 	req, _ := http.NewRequest("GET", ts.URL+"/v1/sprites/dev1/exec?id=3&output_offset=0&stdin=false", nil)
 	req.Header.Set("Authorization", "Bearer secret")
@@ -171,7 +171,7 @@ func TestExecAttachNotSupported(t *testing.T) {
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 404 || !strings.Contains(string(b), "--stdin") {
+	if resp.StatusCode != 404 || !strings.Contains(string(b), "session") {
 		t.Errorf("%d %s", resp.StatusCode, b)
 	}
 }

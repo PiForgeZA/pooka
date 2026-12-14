@@ -71,6 +71,9 @@ type ExecOptions struct {
 	Root   bool
 	Dir    string
 	Env    []string // KEY=VALUE, exported before the command runs
+	// Keep is max_run_after_disconnect (SPEC 19.2): how long the daemon keeps
+	// the process after the client leaves. Daemon transport only.
+	Keep time.Duration
 }
 
 // Backend manages environments on one hypervisor type.

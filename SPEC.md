@@ -182,7 +182,9 @@ Each command maps to `pct` calls on the host over SSH. The table gives the mappi
 | `pooka idle <name> [<duration>\|off]` | Section 18.5. Writes `idle_timeout` into the description with `pct set`. Without a value, shows it. |
 | `pooka ip <name>` | Print the IP address from `Get`. Fails with a hint when the environment is stopped. |
 | `pooka ssh-proxy <name>[.pooka]` | For `ssh ProxyCommand`. `Get`, then `Start` if stopped, then poll port 22 for up to 30 s, then forward stdin and stdout to it. |
-| `pooka services ...`, `pooka sessions ...`, `pooka attach`, `pooka ports`, `pooka watch`, `pooka proxy` | Section 19. Phase 4. |
+| `pooka services ...` | Section 19.1. |
+| `pooka exec --keep <d>`, `pooka console --keep <d>`, `pooka sessions ls\|kill`, `pooka attach <name> <id>` | Section 19.2. Daemon transport only. |
+| `pooka ports`, `pooka watch`, `pooka proxy` | Section 19. Phase 4, planned. |
 | `pooka ssh-config [--install]` | Print the `Host *.pooka` entry for `~/.ssh/config`: user `pooka`, the ProxyCommand above, `StrictHostKeyChecking accept-new`, a known_hosts file next to the config. `--install` appends it once. `pooka setup` offers the same. `destroy` removes the environment's known_hosts entry. |
 
 Rules:
@@ -287,14 +289,14 @@ and docs/sprites-api/README.md for the endpoint map and the compatibility probe.
   `SPRITES_API_URL=http://<host>:7700`, `SPRITE_TOKEN=<token>`, `SPRITE_ORG=local`.
 - Implemented: sprites list, create, get, update (no-op), delete; checkpoint create,
   list, get, restore; exec over WebSocket with TTY, stdin and resize; exec over HTTP
-  POST with framed output; filesystem read, write, list and chown; session list and
-  kill; services list, get, create, start, stop, restart and logs (section 19.1).
+  POST with framed output; filesystem read, write, list and chown; session list,
+  kill and attach (section 19.2); services list, get, create, start, stop, restart
+  and logs (section 19.1).
 - pooka extensions under `/pooka/v1`, for the `pooka` CLI only (ADR 0005): create
   with `cores`, `memory_mb`, `disk_gb` and `ssh_pubkey`; start; stop; delete
   checkpoint; delete and signal a service. docs/sprites-api/README.md lists them.
 - Not implemented, returns 501: policies, OAuth connections, proxy, watch.
-- Known limitation: attaching to an existing exec session returns 404. The official
-  CLI's `exec --no-stdin` mode needs it. Use `--stdin` or `--http-post`.
+- Exec sessions can outlive their client and take new clients, section 19.2.
 - Status mapping: running is `running`; stopped is `cold`. No `warm`.
 - `url` is the phase 3 URL, section 18, when the proxy is enabled. Without the proxy
   it is `http://<ip>:8080` while running and empty otherwise.
@@ -496,21 +498,36 @@ the scripts directly; over the daemon the CLI calls the endpoints above.
 ### 19.2 Exec sessions
 
 - The exec query parameter `max_run_after_disconnect` is a number of seconds.
-  Default `0`: the process ends when the client disconnects, ADR 0006. A value above
-  zero keeps the session after the client leaves. pookad keeps the process, its PTY
-  and the last 1 MiB of output. It ends the process when the time runs out with no
-  client attached.
-- Attach: WebSocket `GET /v1/sprites/{name}/exec/{id}`. pookad sends `session_info`
-  with `is_owner` false, replays the buffer, then streams. Several clients can attach.
-  Stdin and resize from every client reach the process.
+  Default `0`: the process ends when the last client disconnects, ADR 0006. A value
+  above zero keeps the session after the last client leaves. pookad keeps the
+  process, its PTY and the last 1 MiB of output. It ends the process when the time
+  runs out with no client attached. A client that attaches before then stops the
+  timer.
+- Every exec is a session from the start. Its first client is the owner. The
+  process runs under a context of its own, not the request's, so clients come and
+  go.
+- Attach: WebSocket `GET /v1/sprites/{name}/exec/{id}`, or `GET .../exec?id=<id>`,
+  the form the official CLI sends. pookad sends `session_info` with `is_owner`
+  false, replays the buffer, then streams. Several clients can attach. Stdin,
+  stdin EOF and resize from every client reach the process. An attach with a
+  terminal size sends one resize so the program redraws. When the process ends
+  every client gets the exit frame, the `exit` message and a normal close.
 - `GET .../exec` lists detached sessions too. `is_active` is true while a client is
-  attached or output arrived in the last 10 seconds. Kill is unchanged.
-- A daemon restart ends every session.
+  attached or output arrived in the last 10 seconds. Kill is unchanged. An attach
+  to an unknown id answers 404.
+- A daemon restart ends every session: the host side of `exec` runs under
+  `setpriv --pdeathsig KILL`, ADR 0006.
 - CLI: `pooka exec --keep <duration>` and `pooka console --keep <duration>` set
   `max_run_after_disconnect`. In a TTY session with `--keep`, Ctrl-\ detaches.
-  `pooka sessions ls [name]`, `pooka attach <name> <id>` and
-  `pooka sessions kill <name> <id>` manage sessions. These need the daemon transport.
-  Over SSH the CLI refuses and says so.
+  Ctrl-C of a `--keep` command detaches too; the process runs on. The CLI prints
+  the session id and the `pooka attach` command. `pooka sessions ls [name]`,
+  `pooka attach <name> <id> [--tty=false]` and `pooka sessions kill <name> <id>`
+  manage sessions. `attach` returns the process exit code when it ends. These
+  need the daemon transport. Over SSH the CLI refuses and says so, `--keep`
+  included.
+- `ExecOptions` gains `Keep`. Sessions are not part of the `Backend` interface;
+  the daemon client implements `backend.SessionBackend` and the CLI asserts for
+  it.
 
 ### 19.3 Ports watch
 
