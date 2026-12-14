@@ -28,13 +28,18 @@ func TestPortsAndWatch(t *testing.T) {
 	defer cancel()
 	var got []backend.PortEvent
 	done := make(chan error, 1)
+	stopped := false
 	go func() {
 		done <- c.WatchPorts(wctx, "dev1", func(ev backend.PortEvent) {
+			if stopped { // a frame already in flight when the context ended
+				return
+			}
 			got = append(got, ev)
 			if ev.Type == "port_list" {
 				fb.SetListeners("dev1", []backend.Port{{Port: 3000, Address: "0.0.0.0", PID: 7}})
 			}
 			if ev.Type == "port_closed" {
+				stopped = true
 				cancel()
 			}
 		})
