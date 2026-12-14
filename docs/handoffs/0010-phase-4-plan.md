@@ -115,6 +115,12 @@ daemon stream is unverified live for the same reason as slice 2.
 
 ### 4. File watch
 
+Built on 2026-12-14 on branch `feat/phase-4-watch` (worktree
+`.worktrees/phase-4-watch`), on top of `feat/phase-4-ports`. Unit tests pass with
+`-race`; `pooka watch` verified live over SSH (docs/benchmarks.md), including the
+missing-tool error. The daemon stream is unverified live for the same reason as
+slice 2.
+
 1. Template: `inotify-tools` is already in `scripts/template/provision.sh` (added
    2026-11-19 together with paseo and ThinkRail). Rebuild the template on the host (`pooka setup` builds only when the VMID is missing; use a
    new VMID or `scripts/build-template.sh` by hand, then update `template:` in

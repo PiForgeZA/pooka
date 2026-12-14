@@ -21,10 +21,15 @@ type fakeExec struct {
 	// exit maps a substring to an exit code with stderr.
 	exit map[string]int
 	err  map[string]string
+	// onExec runs at the start of every call; a test can cancel its context.
+	onExec func()
 }
 
 func (f *fakeExec) exec(ctx context.Context, cmd []string, o backend.ExecOptions) (int, error) {
 	f.calls = append(f.calls, cmd)
+	if f.onExec != nil {
+		f.onExec()
+	}
 	f.roots = append(f.roots, o.Root)
 	joined := strings.Join(cmd, " ")
 	for k, code := range f.exit {

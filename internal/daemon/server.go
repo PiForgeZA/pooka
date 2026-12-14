@@ -76,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sprites/{name}/exec/{id}/kill", s.killSession)
 	mux.HandleFunc("GET /v1/sprites/{name}/exec/{id}", s.execAttach)   // WebSocket attach (SPEC 19.2)
 	mux.HandleFunc("GET /v1/sprites/{name}/ports/watch", s.portsWatch) // WebSocket (SPEC 19.3)
+	mux.HandleFunc("GET /v1/sprites/{name}/fs/watch", s.fsWatch)       // WebSocket (SPEC 19.4)
 
 	mux.HandleFunc("GET /v1/sprites/{name}/fs/read", s.fsRead)
 	mux.HandleFunc("PUT /v1/sprites/{name}/fs/write", s.fsWrite)
