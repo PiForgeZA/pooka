@@ -432,13 +432,15 @@ exits. pooka maps a service to one systemd unit inside the environment.
 | `env` | one `Environment=KEY=VALUE` per key, after `PATH` |
 | `dir` | `WorkingDirectory=`. Default `/home/pooka`. |
 | `needs` | `Requires=` and `After=` on `pooka-<need>.service` |
-| always | `User=pooka`, `After=network-online.target`, `Restart=always`, `RestartSec=1`, `RestartSteps=5`, `RestartMaxDelaySec=30`, `StartLimitIntervalSec=0`, `StandardOutput=journal`, `StandardError=journal`, `WantedBy=multi-user.target` |
+| always | `User=pooka`, `Wants=network-online.target`, `After=network-online.target`, `Restart=always`, `RestartSec=1`, `RestartSteps=5`, `RestartMaxDelaySec=30`, `StartLimitIntervalSec=0`, `StandardOutput=journal`, `StandardError=journal`, `WantedBy=multi-user.target` |
 
   The unit `PATH` is `/home/pooka/.local/bin:/home/pooka/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin`, so mise tools resolve.
 - Create: validate, refuse 400 when a `needs` entry does not exist, write both files,
   `systemctl daemon-reload`, `systemctl enable`, `systemctl restart`. Then wait up to
-  `duration` seconds, default 5, until the state is `running` or `failed`. Answer
-  the `ServiceResponse` with that state. A second create with the same name replaces
+  `duration` seconds, default 5, until the state is `running` or `failed`. A unit
+  is active as soon as systemd forks it, so `running` counts only after it held
+  for 0.5 s; a command that exits at once is reported as `failed`. Answer the
+  `ServiceResponse` with that state. A second create with the same name replaces
   the definition and restarts the unit. The unit runs the command through
   `/usr/bin/env`, because systemd itself searches a fixed path without mise shims.
 - Delete: refuse 409 while another service lists it in `needs`. Else

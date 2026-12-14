@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -39,7 +38,9 @@ echo "@@show"
 systemctl show --timestamp=utc -p ` + showProps + ` $units`
 
 // putScript writes the definition and the unit, enables and (re)starts the
-// unit, waits until it settles or the wait runs out, then prints its state.
+// unit, waits until it settles or the wait runs out, then prints its state. A
+// unit is active as soon as systemd forks it, before the command can fail, so
+// the loop wants three active polls in a row (0.5 s) before it reports running.
 // $1 name, $2 json, $3 unit, $4 wait in seconds, then the needs.
 const putScript = `set -e
 n=$1; json=$2; unit=$3; wait=$4; shift 4
@@ -51,12 +52,16 @@ printf '%s\n' "$json" >"` + ServicesDir + `/$n.json.tmp"
 mv "` + ServicesDir + `/$n.json.tmp" "` + ServicesDir + `/$n.json"
 printf '%s' "$unit" >"` + UnitDir + `/pooka-$n.service"
 systemctl daemon-reload
-systemctl enable "pooka-$n.service" >/dev/null 2>&1
+systemctl enable "pooka-$n.service" >/dev/null
 systemctl restart "pooka-$n.service"
-i=0
+i=0; up=0
 while [ "$i" -lt $((wait*4)) ]; do
   st=$(systemctl show -p ActiveState,SubState --value "pooka-$n.service" | tr '\n' ' ')
-  case "$st" in "active "*|"failed "*|*auto-restart*) break;; esac
+  case "$st" in
+    "failed "*|*auto-restart*) break;;
+    "active "*) up=$((up+1)); [ "$up" -ge 3 ] && break;;
+    *) up=0;;
+  esac
   sleep 0.25; i=$((i+1))
 done
 systemctl show --timestamp=utc -p ` + showProps + ` "pooka-$n.service"`
@@ -121,6 +126,7 @@ func Services(ctx context.Context, exec Exec) ([]backend.Service, error) {
 // and systemctl show blocks separated by blank lines.
 func parseList(out string) ([]backend.Service, error) {
 	specs := map[string]backend.ServiceSpec{}
+	bad := map[string]string{} // definitions that do not parse, by name
 	var order []string
 	var cur strings.Builder
 	curName := ""
@@ -130,7 +136,9 @@ func parseList(out string) ([]backend.Service, error) {
 		}
 		var s backend.ServiceSpec
 		if err := json.Unmarshal([]byte(cur.String()), &s); err != nil {
-			return fmt.Errorf("service %s: bad definition: %w", curName, err)
+			// One bad file must not hide the other services or block its own
+			// delete. Report it as failed.
+			bad[curName] = "bad definition in " + ServicesDir + "/" + curName + ".json: " + err.Error()
 		}
 		s.Name = curName
 		specs[curName] = s
@@ -177,6 +185,9 @@ func parseList(out string) ([]backend.Service, error) {
 			s.State = st
 		} else {
 			s.State = backend.ServiceState{Status: "stopped"}
+		}
+		if msg, ok := bad[n]; ok {
+			s.State = backend.ServiceState{Status: "failed", Error: msg}
 		}
 		out2 = append(out2, s)
 	}
@@ -348,7 +359,7 @@ func ServiceLogs(ctx context.Context, exec Exec, svc string, opts backend.LogOpt
 	done := make(chan error, 1)
 	go func() {
 		code, err := exec(ctx, cmd, backend.ExecOptions{Stdout: pw, Stderr: &errb, Root: true})
-		if err == nil && code != 0 && !(follow && ctx.Err() != nil) {
+		if err == nil && code != 0 && ctx.Err() == nil {
 			err = fmt.Errorf("journalctl exited %d: %s", code, strings.TrimSpace(errb.String()))
 		}
 		pw.CloseWithError(err)
@@ -361,8 +372,16 @@ func ServiceLogs(ctx context.Context, exec Exec, svc string, opts backend.LogOpt
 			fn(l)
 		}
 	}
+	// A line over the buffer stops the scanner before EOF; release the writer so
+	// the exec can end.
+	pr.CloseWithError(sc.Err())
 	err := <-done
-	if follow && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if sc.Err() != nil {
+		return fmt.Errorf("journal line too long: %w", sc.Err())
+	}
+	if ctx.Err() != nil {
+		// The follow window ended, or the caller stopped reading. Both are a
+		// normal end of the stream.
 		return nil
 	}
 	return err

@@ -38,6 +38,7 @@ func UnitFile(s backend.ServiceSpec) string {
 	for _, n := range s.Needs {
 		after += " " + UnitName(n)
 	}
+	b.WriteString("Wants=network-online.target\n")
 	b.WriteString("After=" + after + "\n")
 	if len(s.Needs) > 0 {
 		reqs := make([]string, len(s.Needs))

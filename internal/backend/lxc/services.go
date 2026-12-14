@@ -2,6 +2,7 @@ package lxc
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/PiForgeZA/pooka/internal/backend"
@@ -33,7 +34,7 @@ func (b *Backend) PutService(ctx context.Context, name string, spec backend.Serv
 	// recorded port already matches.
 	e, err := b.Get(ctx, name)
 	if err != nil {
-		return svc, err
+		return svc, fmt.Errorf("service %s is written and started, but recording its http_port failed: %w", spec.Name, err)
 	}
 	recorded := 0
 	if e.HTTPPort != nil {
@@ -49,6 +50,9 @@ func (b *Backend) PutService(ctx context.Context, name string, spec backend.Serv
 			zero := 0
 			err = b.Update(ctx, name, backend.Settings{HTTPPort: &zero})
 		}
+	}
+	if err != nil {
+		err = fmt.Errorf("service %s is written and started, but recording its http_port failed: %w", spec.Name, err)
 	}
 	return svc, err
 }

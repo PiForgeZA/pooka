@@ -131,6 +131,10 @@ func TestServicesLifecycle(t *testing.T) {
 	if !strings.Contains(string(b), `"data":"warning\n"`) || !strings.Contains(string(b), `"timestamp":`+wantTS) {
 		t.Errorf("log line: %s", b)
 	}
+	do(t, ts, "GET", "/v1/sprites/dev1/services/web/logs?lines=0&duration=1", nil, "secret")
+	if !strings.Contains(strings.Join(fb.Calls, "\n"), "logs dev1 web lines=0 follow=1s sincenow=true") {
+		t.Errorf("lines=0 must mean since now: %q", fb.Calls)
+	}
 	if !strings.Contains(strings.Join(fb.Calls, "\n"), "logs dev1 web lines=1 follow=0s sincenow=false") {
 		t.Errorf("log options: %v", fb.Calls)
 	}

@@ -74,6 +74,7 @@ func TestUnitFile(t *testing.T) {
 	got := UnitFile(s)
 	want := `[Unit]
 Description=pooka service web
+Wants=network-online.target
 After=network-online.target pooka-db.service pooka-cache.service
 Requires=pooka-db.service pooka-cache.service
 StartLimitIntervalSec=0
@@ -301,5 +302,27 @@ func TestRunMapsExitCodes(t *testing.T) {
 	f := &fakeExec{exit: map[string]int{"x": 1}, err: map[string]string{"x": "boom\n"}}
 	if _, err := run(context.Background(), f.exec, "x"); err == nil || !strings.Contains(err.Error(), "exit 1") || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("generic failure: %v", err)
+	}
+}
+
+func TestParseListBadDefinition(t *testing.T) {
+	out := "@@json bad.json\n{not json\n@@json web.json\n" + `{"name":"web","cmd":"python","needs":[]}` + "\n@@show\n" + showWeb
+	svcs, err := parseList(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(svcs) != 2 || svcs[0].Name != "bad" || svcs[0].State.Status != "failed" || !strings.Contains(svcs[0].State.Error, "bad definition in /etc/pooka/services/bad.json") {
+		t.Errorf("bad: %+v", svcs)
+	}
+	if svcs[1].State.Status != "running" {
+		t.Errorf("web: %+v", svcs[1])
+	}
+}
+
+func TestServiceLogsLineTooLong(t *testing.T) {
+	f := &fakeExec{out: map[string]string{"journalctl": strings.Repeat("x", 2<<20) + "\n"}}
+	err := ServiceLogs(context.Background(), f.exec, "web", backend.LogOptions{}, func(backend.LogLine) {})
+	if err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("err: %v", err)
 	}
 }

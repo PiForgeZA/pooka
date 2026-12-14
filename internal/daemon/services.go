@@ -206,8 +206,8 @@ func (st *serviceStream) line(l backend.LogLine) {
 
 func (st *serviceStream) fail(err error) { st.send(serviceEvent{Type: "error", Data: err.Error()}) }
 
-// serviceLogs streams the journal: `lines` past lines (default all), then new
-// lines for `duration` seconds (default 0).
+// serviceLogs streams the journal: `lines` past lines (default all; an explicit
+// 0 means none), then new lines for `duration` seconds (default 0).
 func (s *Server) serviceLogs(w http.ResponseWriter, r *http.Request) {
 	name, svc := r.PathValue("name"), r.PathValue("svc")
 	follow, err := seconds(r, "duration", 0)
@@ -215,19 +215,20 @@ func (s *Server) serviceLogs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	lines := 0
+	lines, sinceNow := 0, false
 	if v := r.URL.Query().Get("lines"); v != "" {
 		if lines, err = strconv.Atoi(v); err != nil || lines < 0 {
 			writeError(w, http.StatusBadRequest, "invalid lines: use a number")
 			return
 		}
+		sinceNow = lines == 0 // an explicit 0 asks for new lines only
 	}
 	if _, err := s.Backend.Get(r.Context(), name); err != nil {
 		writeBackendError(w, err)
 		return
 	}
 	st := s.newServiceStream(w)
-	err = s.Backend.ServiceLogs(r.Context(), name, svc, backend.LogOptions{Lines: lines, Follow: follow}, st.line)
+	err = s.Backend.ServiceLogs(r.Context(), name, svc, backend.LogOptions{Lines: lines, Follow: follow, SinceNow: sinceNow}, st.line)
 	if err != nil {
 		st.fail(err)
 		return
