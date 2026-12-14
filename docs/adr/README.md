@@ -30,3 +30,4 @@ Date: YYYY-MM-DD
 | [0010](0010-no-public-urls.md) | pooka does not expose environments to the internet | accepted |
 | [0011](0011-phase-4-without-an-agent.md) | Phase 4 runs without an agent inside the environment | accepted |
 | [0012](0012-ssh-keys-not-dotfiles.md) | pooka installs SSH keys; dotfiles carry configuration, not access | accepted |
+| [0013](0013-read-streams-are-not-activity.md) | Read-only streams do not keep an environment awake | accepted |

@@ -548,7 +548,7 @@ the scripts directly; over the daemon the CLI calls the endpoints above.
   the environment URL. A port bound to loopback only gets an empty address.
   Each message also carries two pooka fields: `process`, the name from `ss`, and
   `loopback`. The address uses the IP, URL and `http_port` as of the connect.
-- A ports watch is a read, not activity for idle stop.
+- A ports watch is a read, not activity for idle stop (ADR 0013).
 - Backend gains `Ports(ctx, name) ([]Port, error)`; `internal/guest` runs and
   parses `ss`. The daemon owns the loop. The daemon client also implements
   `backend.PortWatcher`, a stream of the events above; `Ports` over the daemon is
@@ -573,16 +573,19 @@ the scripts directly; over the daemon the CLI calls the endpoints above.
   `MOVED_FROM` and `MOVED_TO` are both `rename`, one for each name. `path` is
   absolute. `size` is omitted. Errors become `{"type":"error","message":"..."}`
   and close the stream.
-- The watch ends when the client disconnects. ADR 0006 ends `inotifywait`.
+- The watch ends when the client disconnects. ADR 0006 ends `inotifywait`. When
+  `inotifywait` ends by itself, because every watched path is gone or the
+  environment stopped, the client gets an error event that says so.
 - The template has the `inotify-tools` package. An environment without it gets one
   error event that names the package.
-- A file watch is a read, not activity for idle stop.
+- A file watch is a read, not activity for idle stop (ADR 0013).
 - Backend gains `WatchFiles(ctx, name, WatchOptions, func(FileEvent)) error`;
   `internal/guest` runs and parses `inotifywait`. The daemon client streams the
   WebSocket; the LXC backend runs it directly, so both transports have it.
 - CLI: `pooka watch <name> <path>... [--no-recursive]` prints one line per event:
   time, event, path, with `/` after a directory. A relative path is under
-  `/home/pooka`. Ctrl-C ends it.
+  `/home/pooka`. Ctrl-C ends it. The first argument is always the name: with an
+  active environment from `pooka use`, pass it as `-n <name>`.
 
 ### 19.5 TCP proxy
 

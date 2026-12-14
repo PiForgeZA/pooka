@@ -52,12 +52,26 @@ func TestWatchFiles(t *testing.T) {
 	f := &fakeExec{out: map[string]string{"inotifywait": inotifyOut}}
 	var n int
 	err := WatchFiles(context.Background(), f.exec, backend.WatchOptions{Paths: []string{"/home/pooka/src"}, Recursive: true}, func(backend.FileEvent) { n++ })
-	if err != nil || n != 9 {
+	// Exit 0 before the context ended means inotifywait lost its paths.
+	if err == nil || !strings.Contains(err.Error(), "exited before") || n != 9 {
 		t.Fatalf("%v n=%d", err, n)
 	}
 	want := "inotifywait -m -q -e create,modify,close_write,delete,moved_to,moved_from,attrib --format %e|%w%f -r -- /home/pooka/src"
 	if strings.Join(f.calls[0], " ") != want || !f.roots[0] {
 		t.Errorf("argv: %q", f.calls[0])
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f = &fakeExec{out: map[string]string{"inotifywait": inotifyOut}, onExec: cancel}
+	if err := WatchFiles(ctx, f.exec, backend.WatchOptions{Paths: []string{"/x"}}, func(backend.FileEvent) {}); err != nil {
+		t.Errorf("a cancelled watch is a normal end: %v", err)
+	}
+	f = &fakeExec{exit: map[string]int{"inotifywait": 137}}
+	if err := WatchFiles(context.Background(), f.exec, backend.WatchOptions{Paths: []string{"/x"}}, func(backend.FileEvent) {}); err == nil || !strings.Contains(err.Error(), "signal 9") {
+		t.Errorf("killed: %v", err)
+	}
+	f = &fakeExec{out: map[string]string{"inotifywait": "CREATE|/" + strings.Repeat("a", 2<<20) + "\n"}}
+	if err := WatchFiles(context.Background(), f.exec, backend.WatchOptions{Paths: []string{"/x"}}, func(backend.FileEvent) {}); err == nil || !strings.Contains(err.Error(), "line too long") {
+		t.Errorf("long line: %v", err)
 	}
 
 	f = &fakeExec{exit: map[string]int{"inotifywait": 127}, err: map[string]string{"inotifywait": "sh: inotifywait: not found"}}

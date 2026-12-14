@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path"
 	"sync"
 	"time"
 
@@ -75,8 +76,16 @@ func (s *Server) fsWatch(w http.ResponseWriter, r *http.Request) {
 		fail(`first message must be {"type":"watch","paths":[...]}`)
 		return
 	}
+	if req.WorkingDir != "" && !path.IsAbs(req.WorkingDir) {
+		fail("workingDir must be absolute")
+		return
+	}
 	opts := backend.WatchOptions{Recursive: req.Recursive}
 	for _, p := range req.Paths {
+		if p == "" {
+			fail("paths must not contain an empty entry")
+			return
+		}
 		opts.Paths = append(opts.Paths, resolve(p, req.WorkingDir))
 	}
 	go func() { // further client messages are ignored; a read error means it left

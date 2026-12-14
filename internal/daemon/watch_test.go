@@ -78,6 +78,15 @@ func TestFsWatchErrors(t *testing.T) {
 		t.Fatalf("bad first message: %v %s", err, data)
 	}
 
+	for _, bad := range []string{`{"type":"watch","paths":[""]}`, `{"type":"watch","paths":["x"],"workingDir":"src"}`} {
+		c = dialWS(t, ctx, ts, "/v1/sprites/dev1/fs/watch")
+		_ = c.Write(ctx, websocket.MessageText, []byte(bad))
+		_, data, err = c.Read(ctx)
+		if err != nil || !strings.Contains(string(data), `"error"`) {
+			t.Errorf("%s: %v %s", bad, err, data)
+		}
+	}
+
 	fb.WatchErr = backend.InvalidError("inotifywait is not installed in the environment; install the inotify-tools package")
 	c = dialWS(t, ctx, ts, "/v1/sprites/dev1/fs/watch")
 	_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"watch","paths":["/x"]}`))

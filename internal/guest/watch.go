@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -36,13 +37,18 @@ func WatchFiles(ctx context.Context, exec Exec, opts backend.WatchOptions, fn fu
 	done := make(chan error, 1)
 	go func() {
 		code, err := exec(ctx, cmd, backend.ExecOptions{Stdout: pw, Stderr: &errb, Root: true})
-		if err == nil && code != 0 && ctx.Err() == nil {
+		if err == nil && ctx.Err() == nil {
 			msg := strings.TrimSpace(errb.String())
 			switch {
 			case code == 127 || strings.Contains(msg, "not found"):
 				err = backend.InvalidError("inotifywait is not installed in the environment; install the inotify-tools package")
+			case code == 0:
+				// Exit 0 before the client left is not a normal end for -m.
+				err = errors.New("watch ended: inotifywait exited before the client disconnected; the watched paths may be gone")
 			case msg != "":
 				err = fmt.Errorf("inotifywait: %s", msg)
+			case code > 128:
+				err = fmt.Errorf("watch ended: inotifywait was killed (signal %d); the environment may have stopped", code-128)
 			default:
 				err = fmt.Errorf("inotifywait exited %d", code)
 			}
@@ -61,6 +67,9 @@ func WatchFiles(ctx context.Context, exec Exec, opts backend.WatchOptions, fn fu
 	err := <-done
 	if ctx.Err() != nil {
 		return nil
+	}
+	if sc.Err() != nil {
+		return fmt.Errorf("inotify line too long: %w", sc.Err())
 	}
 	return err
 }
