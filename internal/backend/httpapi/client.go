@@ -184,6 +184,7 @@ type sprite struct {
 	Pooka *struct {
 		IP          string  `json:"ip"`
 		IdleTimeout *string `json:"idle_timeout"`
+		HTTPPort    *int    `json:"http_port"`
 	} `json:"pooka"`
 }
 
@@ -201,6 +202,10 @@ func toEnv(sp sprite) backend.Env {
 			if d, err := time.ParseDuration(*sp.Pooka.IdleTimeout); err == nil {
 				e.IdleTimeout = &d
 			}
+		}
+		if sp.Pooka.HTTPPort != nil && *sp.Pooka.HTTPPort > 0 {
+			p := *sp.Pooka.HTTPPort
+			e.HTTPPort = &p
 		}
 	}
 	if u, err := url.Parse(sp.URL); err == nil && u.Host != "" {

@@ -282,7 +282,7 @@ func TestParseFind(t *testing.T) {
 
 func TestNotImplemented(t *testing.T) {
 	ts, _ := newTestServer(t)
-	resp, b := do(t, ts, "GET", "/v1/sprites/dev1/services", nil, "secret")
+	resp, b := do(t, ts, "GET", "/v1/sprites/dev1/policy/network", nil, "secret")
 	if resp.StatusCode != 501 || !strings.Contains(string(b), "not implemented") {
 		t.Errorf("%d %s", resp.StatusCode, b)
 	}

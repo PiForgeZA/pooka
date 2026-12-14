@@ -37,6 +37,7 @@ type urlSettings struct {
 type pookaFields struct {
 	IP          string  `json:"ip"`                     // empty when stopped
 	IdleTimeout *string `json:"idle_timeout,omitempty"` // Go duration; null means the daemon default
+	HTTPPort    *int    `json:"http_port,omitempty"`    // the service port the proxy forwards to (SPEC 19.1)
 }
 
 // updateRequest is the body of PUT /v1/sprites/{name} (Sprites UrlSettingsRequest).
@@ -77,6 +78,10 @@ func (s *Server) toSprite(e backend.Env) spriteResponse {
 	if e.IdleTimeout != nil {
 		d := e.IdleTimeout.String()
 		ext.IdleTimeout = &d
+	}
+	if e.HTTPPort != nil && *e.HTTPPort > 0 {
+		p := *e.HTTPPort
+		ext.HTTPPort = &p
 	}
 	return spriteResponse{
 		ID:           fmt.Sprintf("sprite-%d", e.VMID),

@@ -28,6 +28,14 @@ var activityPatterns = map[string]bool{
 	"POST /pooka/v1/sprites/{name}/start":              true,
 	"POST /v1/sprites/{name}/exec":                     true, // an HTTP exec; the WebSocket exec on GET counts through its session
 	"POST /pooka/v1/sprites/{name}/exec":               true,
+	// Services (SPEC 19.1): changing or driving a service is activity; listing,
+	// reading one and reading its logs are not.
+	"PUT /v1/sprites/{name}/services/{svc}":               true,
+	"POST /v1/sprites/{name}/services/{svc}/start":        true,
+	"POST /v1/sprites/{name}/services/{svc}/stop":         true,
+	"POST /v1/sprites/{name}/services/{svc}/restart":      true,
+	"POST /pooka/v1/sprites/{name}/services/{svc}/signal": true,
+	"DELETE /pooka/v1/sprites/{name}/services/{svc}":      true,
 }
 
 // recordActivity records activity for every request on an activity route after

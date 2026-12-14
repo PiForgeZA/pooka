@@ -32,6 +32,11 @@ type Fake struct {
 	StartErr map[string]error
 	// Gets counts Get calls per name, for cache tests. Get is not in Calls.
 	Gets map[string]int
+	// Svcs holds the service definitions per environment, in creation
+	// order. A service is "running" with PID 100+index once put.
+	Svcs map[string][]backend.Service
+	// Logs are the lines ServiceLogs streams for every service.
+	Logs []backend.LogLine
 }
 
 // New returns a Fake with dev1 running, dev2 stopped and one checkpoint on dev1.
@@ -45,7 +50,144 @@ func New() *Fake {
 		Pushed:      map[string]string{},
 		Established: map[string]bool{},
 		Gets:        map[string]int{},
+		Svcs:        map[string][]backend.Service{},
+		Logs: []backend.LogLine{
+			{Time: time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC), Stream: "stdout", Data: "started\n"},
+			{Time: time.Date(2026, 11, 19, 8, 0, 1, 0, time.UTC), Stream: "stderr", Data: "warning\n"},
+		},
 	}
+}
+
+// --- services (SPEC 19.1) ---
+
+func (f *Fake) Services(_ context.Context, name string) ([]backend.Service, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.Envs[name]; !ok {
+		return nil, backend.ErrNotFound
+	}
+	return append([]backend.Service{}, f.Svcs[name]...), nil
+}
+
+func (f *Fake) PutService(_ context.Context, name string, spec backend.ServiceSpec, wait time.Duration) (backend.Service, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.Envs[name]
+	if !ok {
+		return backend.Service{}, backend.ErrNotFound
+	}
+	if err := backend.ValidateServiceSpec(spec); err != nil {
+		return backend.Service{}, err
+	}
+	if spec.Args == nil {
+		spec.Args = []string{}
+	}
+	if spec.Needs == nil {
+		spec.Needs = []string{}
+	}
+	svcs := f.Svcs[name]
+	for _, s := range svcs {
+		if s.HTTPPort != 0 && spec.HTTPPort != 0 && s.Name != spec.Name {
+			return backend.Service{}, backend.ConflictError("another service already has an HTTP port configured")
+		}
+	}
+	svc := backend.Service{ServiceSpec: spec, State: backend.ServiceState{Status: "running", PID: 100 + len(svcs), StartedAt: time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)}}
+	replaced := false
+	for i, s := range svcs {
+		if s.Name == spec.Name {
+			svc.State.PID = s.State.PID
+			svcs[i] = svc
+			replaced = true
+		}
+	}
+	if !replaced {
+		svcs = append(svcs, svc)
+	}
+	f.Svcs[name] = svcs
+	if spec.HTTPPort != 0 {
+		p := spec.HTTPPort
+		e.HTTPPort = &p
+		f.Envs[name] = e
+	}
+	f.Calls = append(f.Calls, fmt.Sprintf("putservice %s %s wait=%s", name, spec.Name, wait))
+	return svc, nil
+}
+
+func (f *Fake) DeleteService(_ context.Context, name, svc string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.Envs[name]; !ok {
+		return backend.ErrNotFound
+	}
+	svcs := f.Svcs[name]
+	for i, s := range svcs {
+		if s.Name == svc {
+			f.Svcs[name] = append(svcs[:i:i], svcs[i+1:]...)
+			f.Calls = append(f.Calls, "delservice "+name+" "+svc)
+			return nil
+		}
+	}
+	return backend.NotFoundError("service " + svc + " not found")
+}
+
+func (f *Fake) ControlService(_ context.Context, name, svc string, a backend.ServiceAction) (backend.Service, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.Envs[name]; !ok {
+		return backend.Service{}, backend.ErrNotFound
+	}
+	if err := backend.ValidateServiceAction(a); err != nil {
+		return backend.Service{}, err
+	}
+	for i, s := range f.Svcs[name] {
+		if s.Name == svc {
+			switch a.Op {
+			case "stop":
+				s.State = backend.ServiceState{Status: "stopped", ExitCode: 0}
+			case "start", "restart":
+				s.State = backend.ServiceState{Status: "running", PID: 100 + i, StartedAt: time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)}
+			}
+			f.Svcs[name][i] = s
+			f.Calls = append(f.Calls, "service "+a.Op+" "+name+" "+svc+" "+a.Signal)
+			return s, nil
+		}
+	}
+	return backend.Service{}, backend.NotFoundError("service " + svc + " not found")
+}
+
+func (f *Fake) ServiceLogs(ctx context.Context, name, svc string, opts backend.LogOptions, fn func(backend.LogLine)) error {
+	f.mu.Lock()
+	if _, ok := f.Envs[name]; !ok {
+		f.mu.Unlock()
+		return backend.ErrNotFound
+	}
+	found := false
+	for _, s := range f.Svcs[name] {
+		if s.Name == svc {
+			found = true
+		}
+	}
+	lines := f.Logs
+	f.Calls = append(f.Calls, fmt.Sprintf("logs %s %s lines=%d follow=%s sincenow=%v", name, svc, opts.Lines, opts.Follow, opts.SinceNow))
+	f.mu.Unlock()
+	if !found {
+		return backend.NotFoundError("service " + svc + " not found")
+	}
+	if !opts.SinceNow {
+		if opts.Lines > 0 && opts.Lines < len(lines) {
+			lines = lines[len(lines)-opts.Lines:]
+		}
+		for _, l := range lines {
+			fn(l)
+		}
+	}
+	if opts.Follow > 0 {
+		select {
+		case <-time.After(opts.Follow):
+		case <-ctx.Done():
+		}
+	}
+	return nil
 }
 
 // Update merges non-empty settings into the environment, as the LXC backend does.

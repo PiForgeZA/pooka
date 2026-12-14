@@ -172,7 +172,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 		Transport: p.transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			p.fail(w, name, fmt.Errorf("port %d: %w", p.Port, err))
+			p.fail(w, name, fmt.Errorf("port %d: %w", p.portFor(env), err))
 		},
 		ErrorLog: p.Log,
 	}
@@ -258,17 +258,18 @@ func (p *Proxy) ready(ctx context.Context, env backend.Env) (*url.URL, error) {
 				return nil, fmt.Errorf("%s is running but has no IP address yet", env.Name)
 			}
 		}
+		port := p.portFor(env)
 		if env.IP != "" {
-			addr := net.JoinHostPort(env.IP, fmt.Sprint(p.Port))
+			addr := net.JoinHostPort(env.IP, fmt.Sprint(port))
 			if conn, err := p.Dial(ctx, "tcp", addr); err == nil {
 				conn.Close()
 				return &url.URL{Scheme: "http", Host: addr}, nil
 			} else if !woke {
-				return nil, fmt.Errorf("nothing listens on port %d in %s: %w", p.Port, env.Name, err)
+				return nil, fmt.Errorf("nothing listens on port %d in %s%s: %w", port, env.Name, p.portHint(env), err)
 			}
 		}
 		if p.Now().After(deadline) {
-			return nil, fmt.Errorf("%s started but port %d did not answer within %s", env.Name, p.Port, p.StartWait)
+			return nil, fmt.Errorf("%s started but port %d%s did not answer within %s", env.Name, port, p.portHint(env), p.StartWait)
 		}
 		select {
 		case <-ctx.Done():
@@ -276,6 +277,23 @@ func (p *Proxy) ready(ctx context.Context, env backend.Env) (*url.URL, error) {
 		case <-time.After(p.Poll):
 		}
 	}
+}
+
+// portFor is the port inside the environment: the service http_port when one is
+// set (SPEC 19.1), else Port.
+func (p *Proxy) portFor(env backend.Env) int {
+	if env.HTTPPort != nil && *env.HTTPPort > 0 {
+		return *env.HTTPPort
+	}
+	return p.Port
+}
+
+// portHint names the service that owns the port, for error texts.
+func (p *Proxy) portHint(env backend.Env) string {
+	if env.HTTPPort != nil && *env.HTTPPort > 0 {
+		return " (the service with http_port; check `pooka services ls`)"
+	}
+	return ""
 }
 
 // start runs Backend.Start once per name; concurrent callers share the result.

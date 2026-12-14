@@ -253,6 +253,7 @@ const (
 	keyCreated     = "created"
 	keyURLAuth     = "url_auth"
 	keyIdleTimeout = "idle_timeout" // Go duration string, for example "30m0s"
+	keyHTTPPort    = "http_port"    // number; the service port the proxy forwards to (SPEC 19.1)
 )
 
 // decodeDescription returns the JSON object in one percent-encoded description, or
@@ -289,6 +290,10 @@ func metaFromDescription(d string) (m meta, ok bool) {
 			m.IdleTimeout = &dur
 		}
 	}
+	if f, ok := obj[keyHTTPPort].(float64); ok && f > 0 && f <= 65535 {
+		p := int(f)
+		m.HTTPPort = &p
+	}
 	return m, true
 }
 
@@ -313,6 +318,13 @@ func (b *Backend) Update(ctx context.Context, name string, s backend.Settings) e
 	}
 	if s.IdleTimeout != nil {
 		obj[keyIdleTimeout] = s.IdleTimeout.String()
+	}
+	if s.HTTPPort != nil {
+		if *s.HTTPPort == 0 {
+			delete(obj, keyHTTPPort)
+		} else {
+			obj[keyHTTPPort] = *s.HTTPPort
+		}
 	}
 	desc, err := json.Marshal(obj)
 	if err != nil {

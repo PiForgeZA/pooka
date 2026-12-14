@@ -63,11 +63,11 @@ The template gives environments their speed. Build it once. Rebuild it when tool
 
 1. Create an unprivileged Ubuntu LTS container on the thin storage.
 2. Set `features: nesting=1,keyctl=1` so systemd and Docker work.
-3. Install base packages with apt, including `inotify-tools`. Install mise. Install
-   language runtimes, coding agents, herdr and paseo with mise from
-   `/etc/mise/config.toml`. The repo keeps this file at `scripts/template/mise.toml`.
-   Edit it to change the tool set. Install ThinkRail with its own installer in
-   `scripts/template/agents.sh`.
+3. Install base packages with apt, including `inotify-tools` for file watch, section
+   19.4. Install mise. Install language runtimes, coding agents, herdr and paseo with
+   mise from `/etc/mise/config.toml`. The repo keeps this file at
+   `scripts/template/mise.toml`. Edit it to change the tool set. Install ThinkRail
+   with its own installer in `scripts/template/agents.sh`.
 4. Create a user named `pooka` with passwordless sudo. mise installs tools for this user.
    Commands run as `pooka`, not root.
 5. Install the agent toolchain for the `pooka` user: rtk with its Claude Code hook and
@@ -182,6 +182,7 @@ Each command maps to `pct` calls on the host over SSH. The table gives the mappi
 | `pooka idle <name> [<duration>\|off]` | Section 18.5. Writes `idle_timeout` into the description with `pct set`. Without a value, shows it. |
 | `pooka ip <name>` | Print the IP address from `Get`. Fails with a hint when the environment is stopped. |
 | `pooka ssh-proxy <name>[.pooka]` | For `ssh ProxyCommand`. `Get`, then `Start` if stopped, then poll port 22 for up to 30 s, then forward stdin and stdout to it. |
+| `pooka services ...`, `pooka sessions ...`, `pooka attach`, `pooka ports`, `pooka watch`, `pooka proxy` | Section 19. Phase 4. |
 | `pooka ssh-config [--install]` | Print the `Host *.pooka` entry for `~/.ssh/config`: user `pooka`, the ProxyCommand above, `StrictHostKeyChecking accept-new`, a known_hosts file next to the config. `--install` appends it once. `pooka setup` offers the same. `destroy` removes the environment's known_hosts entry. |
 
 Rules:
@@ -249,7 +250,8 @@ type Backend interface {
 ```
 
 The LXC backend is the only implementation in phase 1. The QEMU backend in a later phase
-implements the same interface.
+implements the same interface. Section 18.6 and section 19.6 list the methods later
+phases add.
 
 ## 14. Errors
 
@@ -286,11 +288,11 @@ and docs/sprites-api/README.md for the endpoint map and the compatibility probe.
 - Implemented: sprites list, create, get, update (no-op), delete; checkpoint create,
   list, get, restore; exec over WebSocket with TTY, stdin and resize; exec over HTTP
   POST with framed output; filesystem read, write, list and chown; session list and
-  kill.
+  kill; services list, get, create, start, stop, restart and logs (section 19.1).
 - pooka extensions under `/pooka/v1`, for the `pooka` CLI only (ADR 0005): create
   with `cores`, `memory_mb`, `disk_gb` and `ssh_pubkey`; start; stop; delete
-  checkpoint. docs/sprites-api/README.md lists them.
-- Not implemented, returns 501: policies, services, OAuth connections, proxy, watch.
+  checkpoint; delete and signal a service. docs/sprites-api/README.md lists them.
+- Not implemented, returns 501: policies, OAuth connections, proxy, watch.
 - Known limitation: attaching to an existing exec session returns 404. The official
   CLI's `exec --no-stdin` mode needs it. Use `--stdin` or `--http-post`.
 - Status mapping: running is `running`; stopped is `cold`. No `warm`.
@@ -312,8 +314,8 @@ These are not part of phases 1 and 2. They set the direction.
 - Not planned: a tunnel or any other path from the internet to environment URLs.
   pooka stays on the LAN. ADR 0010 records the decision and what a user does on
   their own if they need a public URL.
-- Phase 4: an agent inside the environment for streaming exec, PTY, file watch and
-  services.
+- Phase 4, section 19: services, detached exec sessions, port and file watches and a
+  TCP proxy. No agent inside the environment; ADR 0011.
 - Phase 5: a QEMU backend on Proxmox, then a Firecracker backend beside Proxmox.
 
 ## 18. Phase 3: URLs, wake on request and idle stop
@@ -403,3 +405,176 @@ tls_cert: ""                  # optional, with tls_key; default is the generated
 tls_key: ""
 idle_timeout: 30m             # 0 disables
 ```
+
+## 19. Phase 4: services, sessions, watches and TCP proxy
+
+ADR 0011 records the decision. Phase 4 adds no agent inside the environment. pookad
+runs standard tools inside the environment through `Backend.Exec`, and keeps session
+state in memory. This section is the plan. It becomes behaviour slice by slice; the
+handoff 0010 gives the order.
+
+### 19.1 Services
+
+A service is a command that the environment starts at boot and restarts when it
+exits. pooka maps a service to one systemd unit inside the environment.
+
+- Definition fields follow the Sprites `ServiceRequest`: `cmd`, `args`, `env`, `dir`,
+  `needs`, `http_port`. A service name follows the environment name rule, section 9
+  step 1.
+- pookad writes `/etc/pooka/services/<svc>.json` with the definition and
+  `/etc/systemd/system/pooka-<svc>.service` with the unit. Both live in the
+  environment's filesystem. A checkpoint carries them. The daemon keeps no copy.
+- The unit:
+
+| Definition | Unit |
+|---|---|
+| `cmd`, `args` | `ExecStart=<cmd> <args...>`. systemd finds a bare `cmd` on the unit's `PATH`. |
+| `env` | one `Environment=KEY=VALUE` per key, after `PATH` |
+| `dir` | `WorkingDirectory=`. Default `/home/pooka`. |
+| `needs` | `Requires=` and `After=` on `pooka-<need>.service` |
+| always | `User=pooka`, `After=network-online.target`, `Restart=always`, `RestartSec=1`, `RestartSteps=5`, `RestartMaxDelaySec=30`, `StartLimitIntervalSec=0`, `StandardOutput=journal`, `StandardError=journal`, `WantedBy=multi-user.target` |
+
+  The unit `PATH` is `/home/pooka/.local/bin:/home/pooka/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin`, so mise tools resolve.
+- Create: validate, refuse 400 when a `needs` entry does not exist, write both files,
+  `systemctl daemon-reload`, `systemctl enable`, `systemctl restart`. Then wait up to
+  `duration` seconds, default 5, until the state is `running` or `failed`. Answer
+  the `ServiceResponse` with that state. A second create with the same name replaces
+  the definition and restarts the unit. The unit runs the command through
+  `/usr/bin/env`, because systemd itself searches a fixed path without mise shims.
+- Delete: refuse 409 while another service lists it in `needs`. Else
+  `systemctl disable --now`, remove both files, `daemon-reload`.
+- Start, stop, restart map to `systemctl start|stop|restart`. A stop does not restart
+  the service until the next boot or a start. Stopping a service also stops the
+  services that need it; systemd does that. Signal maps to `systemctl kill -s`.
+- The Sprites start, stop and restart endpoints answer an ndjson stream:
+  `stopping` and `stopped` with `exit_code` for a stop, `started` for a start, then
+  the new log lines for `duration` seconds (default 5), then `complete`. Errors are
+  `{"type":"error","data":"..."}` in the stream.
+- State comes from `systemctl show`:
+
+| `ActiveState` | `status` |
+|---|---|
+| `active` | `running`, with `pid` from `MainPID` and `started_at` from `ExecMainStartTimestamp` |
+| `activating`, `reloading` | `starting`; with the sub-state `auto-restart`, `failed`, because `Restart=always` never settles in `failed` |
+| `deactivating` | `stopping` |
+| `inactive` | `stopped` |
+| `failed` | `failed`, with `error` from `Result` and the exit status |
+
+- Logs: `journalctl -u pooka-<svc> -o json`, with `-n <lines>` and `-f` for
+  `duration`. Each line becomes one ndjson event with `type`, `data` and
+  `timestamp` in milliseconds. The stream ends with a `complete` event. journald
+  does not record whether a line came from stdout or stderr, so a service's own
+  lines are all `stdout`. Lines with journald priority 3 or lower are `stderr`;
+  those are systemd's own notes, such as a failed start. The journal also holds
+  systemd's start and stop lines for the unit.
+- `http_port`: at most one service per environment carries it. A second one gets
+  409. pookad writes the port into the container description as `http_port`, so the
+  proxy, section 18, forwards to it instead of 8080. Deleting that service clears it.
+  A URL request wakes the environment and systemd starts the service. The proxy does
+  not start a stopped service. It answers 502 and names the service.
+- Services start at boot in dependency order. A restore starts the services in the
+  checkpoint. A running service is not activity for idle stop, section 18.5; an
+  established TCP connection inside is.
+- API: the Sprites `services` endpoints. Delete and signal are pooka extensions:
+  `DELETE /pooka/v1/sprites/{name}/services/{svc}` and
+  `POST /pooka/v1/sprites/{name}/services/{svc}/signal` with `{"signal":"TERM"}`.
+- CLI:
+
+| Command | Action |
+|---|---|
+| `pooka services ls <name>` | list with status, pid and http port |
+| `pooka services create <name> <svc> [--needs a,b] [--http-port p] [--env K=V]... [--dir d] -- <cmd> [args...]` | create or replace, then print the state after `--duration` |
+| `pooka services rm <name> <svc>` | delete |
+| `pooka services start\|stop\|restart <name> <svc>` | control |
+| `pooka services logs <name> <svc> [-l lines] [-f]` | logs; `-f` follows until Ctrl-C, for up to 24 h. `-n` stays the environment name flag. |
+
+The services commands work over both transports. Over SSH the LXC backend runs
+the scripts directly; over the daemon the CLI calls the endpoints above.
+
+### 19.2 Exec sessions
+
+- The exec query parameter `max_run_after_disconnect` is a number of seconds.
+  Default `0`: the process ends when the client disconnects, ADR 0006. A value above
+  zero keeps the session after the client leaves. pookad keeps the process, its PTY
+  and the last 1 MiB of output. It ends the process when the time runs out with no
+  client attached.
+- Attach: WebSocket `GET /v1/sprites/{name}/exec/{id}`. pookad sends `session_info`
+  with `is_owner` false, replays the buffer, then streams. Several clients can attach.
+  Stdin and resize from every client reach the process.
+- `GET .../exec` lists detached sessions too. `is_active` is true while a client is
+  attached or output arrived in the last 10 seconds. Kill is unchanged.
+- A daemon restart ends every session.
+- CLI: `pooka exec --keep <duration>` and `pooka console --keep <duration>` set
+  `max_run_after_disconnect`. In a TTY session with `--keep`, Ctrl-\ detaches.
+  `pooka sessions ls [name]`, `pooka attach <name> <id>` and
+  `pooka sessions kill <name> <id>` manage sessions. These need the daemon transport.
+  Over SSH the CLI refuses and says so.
+
+### 19.3 Ports watch
+
+- WebSocket `GET /v1/sprites/{name}/ports/watch`. On connect pookad sends `port_list`
+  with every TCP listener inside the environment. Then it sends `port_opened` and
+  `port_closed` events.
+- pookad runs `ss -Hltnp` inside the environment as root once per second while at
+  least one watcher is connected, and diffs the result. `pid` is the container PID
+  from `ss`.
+- `address` is `http://<ip>:<port>`. For the HTTP port, 8080 or `http_port`, it is
+  the environment URL. A listener bound to loopback only gets an empty address.
+- Backend gains `Ports(ctx, name) ([]Port, error)`. The daemon owns the loop.
+- CLI: `pooka ports <name> [--watch]`.
+
+### 19.4 File watch
+
+- WebSocket `GET /v1/sprites/{name}/fs/watch`. The first client message is
+  `{"type":"watch","paths":["src"],"recursive":true,"workingDir":"/home/pooka"}`.
+- pookad runs `inotifywait -m -e create,modify,close_write,delete,moved_to,moved_from,attrib`
+  with `-r` when `recursive` is true, inside the environment as root, through
+  `Backend.Exec`. Each line becomes `{"type":"event","event":"create|modify|delete|rename|attrib","path":"...","timestamp":"<RFC 3339>","isDir":bool}`.
+  `size` is omitted. Errors become `{"type":"error","message":"..."}`.
+- The watch ends when the client disconnects. ADR 0006 ends `inotifywait`.
+- The template gets the `inotify-tools` package. An environment without it gets one
+  error event that names the package.
+- Backend gains `WatchFiles(ctx, name, WatchOptions, func(FileEvent)) error`.
+- CLI: `pooka watch <name> <path>... [--no-recursive]` prints one line per event.
+
+### 19.5 TCP proxy
+
+- WebSocket `GET /v1/sprites/{name}/proxy`. The first text message is
+  `{"host":"localhost","port":5432}`. `host` must be empty, `localhost` or
+  `127.0.0.1`; it means the environment. Any other host gets 400. pookad wakes a
+  stopped environment as in section 18.3, dials `<ip>:<port>`, then relays binary
+  frames both ways.
+- CLI: `pooka proxy <name> <local>[:<remote>]...` listens on `127.0.0.1:<local>` and
+  opens one WebSocket per accepted connection. Daemon transport only. Over SSH the
+  CLI prints the `ssh -L` command to use instead.
+- The `control` channel stays 501.
+
+### 19.6 Backend changes
+
+```go
+Services(ctx, name) ([]Service, error)
+PutService(ctx, name, ServiceSpec, wait) (Service, error)
+DeleteService(ctx, name, svc) error
+ControlService(ctx, name, svc, ServiceAction) (Service, error)   // start, stop, restart, signal
+ServiceLogs(ctx, name, svc, LogOptions, func(LogLine)) error
+Ports(ctx, name) ([]Port, error)
+WatchFiles(ctx, name, WatchOptions, func(FileEvent)) error
+```
+
+`Env` and `Settings` gain `HTTPPort`. `Update` writes it. Sessions and the TCP proxy
+need no backend method; the daemon builds them on `Exec` and a dial.
+
+The service, ports and file watch implementations live in `internal/guest`. The
+package takes an exec function, not a hypervisor handle (ADR 0011). The LXC backend
+passes its own `Exec`. Errors that the daemon must map to a status come from
+`backend.NotFoundError`, `backend.ConflictError` and `backend.InvalidError`, which
+keep their message and match `ErrNotFound`, `ErrExists` and `ErrInvalid`.
+
+### 19.7 Performance targets
+
+| Operation | Target | Measured 2026-11-19, over SSH |
+|---|---|---|
+| service create, to `running` | under 3 s plus the command's own start time | 3.8 s with `http_port`; about 2 s of that is the `pct set` of the description |
+| service list | under 1 s | 0.97 s |
+| ports snapshot | under 100 ms | |
+| first file event after a change | under 1 s | |
