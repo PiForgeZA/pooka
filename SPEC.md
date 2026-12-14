@@ -545,13 +545,16 @@ the scripts directly; over the daemon the CLI calls the endpoints above.
   `[::]:22`, are one entry.
 - `address` is `http://<ip>:<port>`. For the HTTP port, 8080 or `http_port`, it is
   the environment URL. A port bound to loopback only gets an empty address.
+  Each message also carries two pooka fields: `process`, the name from `ss`, and
+  `loopback`. The address uses the IP, URL and `http_port` as of the connect.
 - A ports watch is a read, not activity for idle stop.
 - Backend gains `Ports(ctx, name) ([]Port, error)`; `internal/guest` runs and
   parses `ss`. The daemon owns the loop. The daemon client also implements
   `backend.PortWatcher`, a stream of the events above; `Ports` over the daemon is
   the first `port_list` of a watch.
 - CLI: `pooka ports <name> [--watch]` prints port, pid, process and address. With
-  `--watch` it prints the list, then `opened` and `closed` lines until Ctrl-C.
+  `--watch` it prints one row per port with an event column: `listen` for the
+  first list, then `opened` and `closed` rows until Ctrl-C.
   Over the daemon the watch is the stream; over SSH the CLI polls `Ports` once per
   second and diffs, so both transports have it.
 

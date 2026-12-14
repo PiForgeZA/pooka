@@ -65,8 +65,9 @@ func parseSS(out string) []backend.Port {
 		}
 		// Another socket on the same port: the port is loopback-only when all
 		// its sockets are; a wildcard bind is the more useful address.
+		wasLoop := p.Loopback
 		p.Loopback = p.Loopback && loop
-		if !loop && (ip == nil || ip.IsUnspecified()) && p.Address != "0.0.0.0" {
+		if !loop && (wasLoop || (ip == nil || ip.IsUnspecified()) && p.Address != "0.0.0.0") {
 			p.Address = host
 		}
 		if p.PID == 0 {

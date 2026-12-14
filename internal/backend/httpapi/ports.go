@@ -14,21 +14,23 @@ import (
 
 // Ports watch (SPEC 19.3) over the daemon's WebSocket.
 
-type portWire struct {
-	Type    string `json:"type"`
-	Port    int    `json:"port"`
-	Address string `json:"address"`
-	PID     int    `json:"pid"`
-	Ports   []struct {
-		Port    int    `json:"port"`
-		Address string `json:"address"`
-		PID     int    `json:"pid"`
-	} `json:"ports"`
-	Message string `json:"message"`
+type wirePortFields struct {
+	Port     int    `json:"port"`
+	Address  string `json:"address"`
+	PID      int    `json:"pid"`
+	Process  string `json:"process"`
+	Loopback bool   `json:"loopback"`
 }
 
-func wirePort(port int, address string, pid int) backend.Port {
-	return backend.Port{Port: port, PID: pid, URL: address, Loopback: address == ""}
+type portWire struct {
+	wirePortFields
+	Type    string           `json:"type"`
+	Ports   []wirePortFields `json:"ports"`
+	Message string           `json:"message"`
+}
+
+func wirePort(f wirePortFields) backend.Port {
+	return backend.Port{Port: f.Port, PID: f.PID, Process: f.Process, URL: f.Address, Loopback: f.Loopback}
 }
 
 // WatchPorts streams port events until ctx ends, which is a normal end, or the
@@ -70,11 +72,11 @@ func (c *Client) WatchPorts(ctx context.Context, name string, fn func(backend.Po
 		case "port_list":
 			ev := backend.PortEvent{Type: m.Type}
 			for _, p := range m.Ports {
-				ev.Ports = append(ev.Ports, wirePort(p.Port, p.Address, p.PID))
+				ev.Ports = append(ev.Ports, wirePort(p))
 			}
 			fn(ev)
 		case "port_opened", "port_closed":
-			fn(backend.PortEvent{Type: m.Type, Ports: []backend.Port{wirePort(m.Port, m.Address, m.PID)}})
+			fn(backend.PortEvent{Type: m.Type, Ports: []backend.Port{wirePort(m.wirePortFields)}})
 		case "error":
 			return errors.New(m.Message)
 		}
