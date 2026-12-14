@@ -108,6 +108,9 @@ type Backend interface {
 	ServiceLogs(ctx context.Context, name, svc string, opts LogOptions, fn func(LogLine)) error
 	// Ports lists the TCP listeners inside the environment (SPEC 19.3).
 	Ports(ctx context.Context, name string) ([]Port, error)
+	// WatchFiles streams file events under the paths until ctx ends, which is
+	// the normal end (SPEC 19.4).
+	WatchFiles(ctx context.Context, name string, opts WatchOptions, fn func(FileEvent)) error
 }
 
 // ServiceSpec is a service definition, the Sprites ServiceRequest plus the name.

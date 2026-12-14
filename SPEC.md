@@ -185,7 +185,8 @@ Each command maps to `pct` calls on the host over SSH. The table gives the mappi
 | `pooka services ...` | Section 19.1. |
 | `pooka exec --keep <d>`, `pooka console --keep <d>`, `pooka sessions ls\|kill`, `pooka attach <name> <id>` | Section 19.2. Daemon transport only. |
 | `pooka ports <name> [--watch]` | Section 19.3. |
-| `pooka watch`, `pooka proxy` | Section 19. Phase 4, planned. |
+| `pooka watch <name> <path>...` | Section 19.4. |
+| `pooka proxy` | Section 19.5. Phase 4, planned. |
 | `pooka ssh-config [--install]` | Print the `Host *.pooka` entry for `~/.ssh/config`: user `pooka`, the ProxyCommand above, `StrictHostKeyChecking accept-new`, a known_hosts file next to the config. `--install` appends it once. `pooka setup` offers the same. `destroy` removes the environment's known_hosts entry. |
 
 Rules:
@@ -292,11 +293,11 @@ and docs/sprites-api/README.md for the endpoint map and the compatibility probe.
   list, get, restore; exec over WebSocket with TTY, stdin and resize; exec over HTTP
   POST with framed output; filesystem read, write, list and chown; session list,
   kill and attach (section 19.2); services list, get, create, start, stop, restart
-  and logs (section 19.1); ports watch (section 19.3).
+  and logs (section 19.1); ports watch (section 19.3); file watch (section 19.4).
 - pooka extensions under `/pooka/v1`, for the `pooka` CLI only (ADR 0005): create
   with `cores`, `memory_mb`, `disk_gb` and `ssh_pubkey`; start; stop; delete
   checkpoint; delete and signal a service. docs/sprites-api/README.md lists them.
-- Not implemented, returns 501: policies, OAuth connections, proxy, file watch.
+- Not implemented, returns 501: policies, OAuth connections, proxy.
 - Exec sessions can outlive their client and take new clients, section 19.2.
 - Status mapping: running is `running`; stopped is `cold`. No `warm`.
 - `url` is the phase 3 URL, section 18, when the proxy is enabled. Without the proxy
@@ -559,15 +560,26 @@ the scripts directly; over the daemon the CLI calls the endpoints above.
 
 - WebSocket `GET /v1/sprites/{name}/fs/watch`. The first client message is
   `{"type":"watch","paths":["src"],"recursive":true,"workingDir":"/home/pooka"}`.
-- pookad runs `inotifywait -m -e create,modify,close_write,delete,moved_to,moved_from,attrib`
+  A relative path is under `workingDir`, default `/home/pooka`. A missing or wrong
+  first message, or none within 10 s, gets one error event and a close. A stopped
+  environment answers 409 before the upgrade.
+- pookad runs `inotifywait -m -q -e create,modify,close_write,delete,moved_to,moved_from,attrib --format '%e|%w%f'`
   with `-r` when `recursive` is true, inside the environment as root, through
   `Backend.Exec`. Each line becomes `{"type":"event","event":"create|modify|delete|rename|attrib","path":"...","timestamp":"<RFC 3339>","isDir":bool}`.
-  `size` is omitted. Errors become `{"type":"error","message":"..."}`.
+  `MODIFY` and `CLOSE_WRITE` are both `modify`, so one save can give two events.
+  `MOVED_FROM` and `MOVED_TO` are both `rename`, one for each name. `path` is
+  absolute. `size` is omitted. Errors become `{"type":"error","message":"..."}`
+  and close the stream.
 - The watch ends when the client disconnects. ADR 0006 ends `inotifywait`.
-- The template gets the `inotify-tools` package. An environment without it gets one
+- The template has the `inotify-tools` package. An environment without it gets one
   error event that names the package.
-- Backend gains `WatchFiles(ctx, name, WatchOptions, func(FileEvent)) error`.
-- CLI: `pooka watch <name> <path>... [--no-recursive]` prints one line per event.
+- A file watch is a read, not activity for idle stop.
+- Backend gains `WatchFiles(ctx, name, WatchOptions, func(FileEvent)) error`;
+  `internal/guest` runs and parses `inotifywait`. The daemon client streams the
+  WebSocket; the LXC backend runs it directly, so both transports have it.
+- CLI: `pooka watch <name> <path>... [--no-recursive]` prints one line per event:
+  time, event, path, with `/` after a directory. A relative path is under
+  `/home/pooka`. Ctrl-C ends it.
 
 ### 19.5 TCP proxy
 

@@ -41,6 +41,36 @@ type Fake struct {
 	// polls. PortsErr makes Ports fail for a name.
 	Listeners map[string][]backend.Port
 	PortsErr  map[string]error
+	// FileEvents are what WatchFiles emits, then it blocks until ctx ends and
+	// sets WatchEnded. WatchErr makes it fail instead.
+	FileEvents []backend.FileEvent
+	WatchErr   error
+	WatchEnded bool
+}
+
+// Mu exposes the lock for tests that read fields the fake sets from goroutines.
+func (f *Fake) Mu() *sync.Mutex { return &f.mu }
+
+func (f *Fake) WatchFiles(ctx context.Context, name string, o backend.WatchOptions, fn func(backend.FileEvent)) error {
+	f.mu.Lock()
+	if _, ok := f.Envs[name]; !ok {
+		f.mu.Unlock()
+		return backend.ErrNotFound
+	}
+	f.Calls = append(f.Calls, fmt.Sprintf("watch %s %s recursive=%v", name, strings.Join(o.Paths, " "), o.Recursive))
+	events, werr := f.FileEvents, f.WatchErr
+	f.mu.Unlock()
+	if werr != nil {
+		return werr
+	}
+	for _, ev := range events {
+		fn(ev)
+	}
+	<-ctx.Done()
+	f.mu.Lock()
+	f.WatchEnded = true
+	f.mu.Unlock()
+	return nil
 }
 
 func (f *Fake) Ports(_ context.Context, name string) ([]backend.Port, error) {

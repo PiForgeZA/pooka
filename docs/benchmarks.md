@@ -199,3 +199,20 @@ Environment `p4-ports` from template 9001, `--transport ssh` from the dev box.
 
 The snapshot merged `0.0.0.0:22` and `[::]:22` into one line, gave the resolver and
 postfix on loopback no address, and the service on 8000 `http://<ip>:8000`.
+
+## 2026-12-14, file watch (phase 4 slice 4) over SSH
+
+Environment `p4-ports`, `--transport ssh` from the dev box. `pooka watch p4-ports src`
+while another exec wrote, made a directory and deleted, run at 18:38:31.9:
+
+```text
+18:38:32 create  /home/pooka/src/live.txt
+18:38:32 modify  /home/pooka/src/live.txt
+18:38:32 modify  /home/pooka/src/live.txt
+18:38:32 create  /home/pooka/src/newdir/
+18:38:32 delete  /home/pooka/src/live.txt
+```
+
+Events arrive within the same second. With `inotifywait` moved away the command
+fails at once with the message that names `inotify-tools`; a missing path fails
+with the `inotifywait` error. The daemon stream was not checked live.
