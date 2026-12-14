@@ -70,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sprites/{name}/exec", s.execGet) // WebSocket upgrade or session list
 	mux.HandleFunc("POST /v1/sprites/{name}/exec", s.execPost)
 	mux.HandleFunc("POST /v1/sprites/{name}/exec/{id}/kill", s.killSession)
+	mux.HandleFunc("GET /v1/sprites/{name}/exec/{id}", s.execAttach) // WebSocket attach (SPEC 19.2)
 
 	mux.HandleFunc("GET /v1/sprites/{name}/fs/read", s.fsRead)
 	mux.HandleFunc("PUT /v1/sprites/{name}/fs/write", s.fsWrite)

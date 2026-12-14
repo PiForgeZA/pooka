@@ -94,7 +94,7 @@ Query parameters on the exec path: `cmd` (repeated), `path`, `stdin`, `tty`, `en
 | `POST .../fs/chown` | yes; `uid` and `gid` take a number or a name | `Backend.Exec` as root |
 | `fs/chmod`, `copy`, `delete`, `rename` | later | |
 | `GET .../services`, `GET`/`PUT .../services/{svc}`, `POST .../start`, `.../stop`, `.../restart` (ndjson), `GET .../logs` (ndjson) | yes, SPEC 19.1 | systemd units inside the environment through `Backend.Exec`; `log_files` is absent from `complete` because the log is the journal |
-| WebSocket `exec/{id}` attach | phase 4, SPEC 19.2 | sessions kept in daemon memory |
+| WebSocket `exec/{id}` attach, `exec?id=`, `max_run_after_disconnect` | yes, SPEC 19.2 | sessions kept in daemon memory with a 1 MiB replay buffer |
 | WebSocket `ports/watch` | phase 4, SPEC 19.3 | `ss` inside the environment, polled |
 | WebSocket `fs/watch` | phase 4, SPEC 19.4 | `inotifywait` inside the environment |
 | WebSocket `proxy` | phase 4, SPEC 19.5 | dial from the host |
@@ -104,11 +104,12 @@ Verified live on 2026-10-21 with the official CLI against pookad: `ls`, `create`
 `info`, `exec --stdin`, `exec --tty`, `exec --http-post`, `checkpoint create`,
 `checkpoint list`, `restore`, `destroy`.
 
-Known limitation: `sprite exec --no-stdin` is the CLI's reconnectable mode. It
-attaches to a session by id before sending a command. pooka keeps no attachable
-sessions yet and answers 404 with a hint to use `--stdin` or `--http-post`. How the CLI
-expects that session to come into being is not described by the public specs or the
-SDK, so pooka does not guess.
+Sessions (SPEC 19.2): `GET .../exec?id=<id>` and `GET .../exec/{id}` attach to a
+session that exists; an unknown id answers 404. `sprite exec --no-stdin` is the
+CLI's reconnectable mode and attaches by id before it sends a command; how it expects
+that session to come into being is not described by the public specs or the SDK, so
+pooka does not guess. Start the session with `pooka exec --keep` or with an exec
+request that carries `max_run_after_disconnect`, then attach by id.
 
 ## pooka extensions
 
@@ -138,7 +139,8 @@ How the `pooka` CLI maps onto the API (internal/backend/httpapi):
 | `create` | `POST /pooka/v1/sprites` |
 | `start`, `stop` | pooka extensions |
 | `destroy` | `DELETE /v1/sprites/{name}` |
-| `exec`, `console` | WebSocket exec; `--root` uses the `/pooka/v1` exec route with `root=true` |
+| `exec`, `console` | WebSocket exec; `--root` uses the `/pooka/v1` exec route with `root=true`; `--keep` adds `max_run_after_disconnect` |
+| `sessions ls`, `sessions kill`, `attach` | `GET .../exec` (JSON), `POST .../exec/{id}/kill`, WebSocket `GET .../exec/{id}` |
 | `push` | `PUT .../fs/write`, then `POST .../fs/chown` to `pooka:pooka` |
 | `pull` | `GET .../fs/read` |
 | `checkpoint` | `POST .../checkpoint` stream, then `GET .../checkpoints` for the id |

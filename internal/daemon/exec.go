@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -32,19 +31,6 @@ const consoleCmd = "/.sprite/bin/sprite-console"
 
 const maxPostBody = 10 << 20
 
-// session is one running exec, kept for listing and killing.
-type session struct {
-	ID       string
-	Env      string
-	Command  string
-	Workdir  string
-	TTY      bool
-	Created  time.Time
-	cancel   context.CancelFunc
-	active   bool
-	lastSeen time.Time
-}
-
 type execParams struct {
 	cmd   []string
 	stdin bool
@@ -53,6 +39,7 @@ type execParams struct {
 	env   []string
 	dir   string
 	size  host.Winsize
+	keep  time.Duration // max_run_after_disconnect (SPEC 19.2)
 }
 
 func parseExecParams(r *http.Request) (execParams, error) {
@@ -76,6 +63,13 @@ func parseExecParams(r *http.Request) (execParams, error) {
 	}
 	p.stdin = q.Get("stdin") == "true"
 	p.tty = q.Get("tty") == "true"
+	if v := q.Get("max_run_after_disconnect"); v != "" {
+		secs, err := strconv.Atoi(v)
+		if err != nil || secs < 0 {
+			return p, errors.New("max_run_after_disconnect must be a number of seconds")
+		}
+		p.keep = time.Duration(secs) * time.Second
+	}
 	// root is a pooka extension: honoured only on the /pooka/v1 route so the
 	// Sprites endpoint keeps the spec's meaning (ADR 0005).
 	p.root = strings.HasPrefix(r.URL.Path, "/pooka/") && q.Get("root") == "true"
@@ -86,7 +80,7 @@ func (s *Server) addSession(name string, p execParams, cancel context.CancelFunc
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.nextID++
-	ss := &session{ID: strconv.Itoa(s.nextID), Env: name, Command: strings.Join(p.cmd, " "), Workdir: p.dir, TTY: p.tty, Created: time.Now(), cancel: cancel, active: true, lastSeen: time.Now()}
+	ss := &session{ID: strconv.Itoa(s.nextID), Env: name, Command: strings.Join(p.cmd, " "), Workdir: p.dir, TTY: p.tty, Created: time.Now(), Keep: p.keep, cancel: cancel, clients: map[*sessionClient]struct{}{}, lastOutput: time.Now()}
 	s.sessions[ss.ID] = ss
 	s.touchLocked(name)
 	return ss
@@ -136,8 +130,10 @@ func (s *Server) execGet(w http.ResponseWriter, r *http.Request) {
 		if ss.Env != name {
 			continue
 		}
-		last := ss.lastSeen.UTC().Format(time.RFC3339)
-		out = append(out, sessionJSON{ID: ss.ID, Created: ss.Created.UTC().Format(time.RFC3339), Command: ss.Command, Workdir: ss.Workdir, TTY: ss.TTY, IsActive: ss.active, LastActivity: &last})
+		ss.mu.Lock()
+		last := ss.lastOutput.UTC().Format(time.RFC3339)
+		ss.mu.Unlock()
+		out = append(out, sessionJSON{ID: ss.ID, Created: ss.Created.UTC().Format(time.RFC3339), Command: ss.Command, Workdir: ss.Workdir, TTY: ss.TTY, IsActive: ss.active(), LastActivity: &last})
 	}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out, "count": len(out)})
@@ -176,6 +172,7 @@ func (s *Server) execPost(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	ss := s.addSession(name, p, cancel)
+	ss.bound = true // lives as long as this request; always active meanwhile
 	defer s.endSession(ss.ID)
 
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -223,34 +220,13 @@ type writerFunc func(p []byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
-// wsWriter frames bytes with a prefix and serialises writes to one WebSocket
-// connection through a mutex shared by every writer on that connection.
-type wsWriter struct {
-	mu   *sync.Mutex
-	c    *websocket.Conn
-	ctx  context.Context
-	kind byte
-}
-
-func (ww *wsWriter) Write(p []byte) (int, error) {
-	ww.mu.Lock()
-	defer ww.mu.Unlock()
-	buf := make([]byte, 1+len(p))
-	buf[0] = ww.kind
-	copy(buf[1:], p)
-	if err := ww.c.Write(ww.ctx, websocket.MessageBinary, buf); err != nil {
-		return 0, err
-	}
-	return len(p), nil
-}
-
+// execWS starts a session and serves its owner. With `?id=` it attaches to an
+// existing session instead; the official CLI's reconnectable mode uses that
+// form, the Sprites path form is `exec/{id}`.
 func (s *Server) execWS(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if id := r.URL.Query().Get("id"); id != "" {
-		// Attaching to a session by id. The official CLI uses this for its
-		// reconnectable mode (`sprite exec --no-stdin`). pooka keeps no attachable
-		// sessions yet, so say so instead of a confusing "cmd is required".
-		writeError(w, http.StatusNotFound, "session "+id+" not found: pooka does not support attaching to exec sessions yet; use `sprite exec --stdin` or `--http-post`")
+		s.attachWS(w, r, name, id)
 		return
 	}
 	p, err := parseExecParams(r)
@@ -268,82 +244,45 @@ func (s *Server) execWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(16 << 20)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ss := s.addSession(name, p, cancel)
-	defer s.endSession(ss.ID)
+	ss := s.startSession(name, p)
+	s.serveClient(ctx, c, ss, true, p.size)
+}
 
-	wmu := &sync.Mutex{}
-	stdout := &wsWriter{mu: wmu, c: c, ctx: ctx, kind: frameStdout}
-	stderr := &wsWriter{mu: wmu, c: c, ctx: ctx, kind: frameStderr}
-	writeText := func(v any) {
-		b, _ := json.Marshal(v)
-		wmu.Lock()
-		_ = c.Write(ctx, websocket.MessageText, b)
-		wmu.Unlock()
+// execAttach serves `GET /v1/sprites/{name}/exec/{id}` as a WebSocket attach.
+func (s *Server) execAttach(w http.ResponseWriter, r *http.Request) {
+	s.attachWS(w, r, r.PathValue("name"), r.PathValue("id"))
+}
+
+func (s *Server) attachWS(w http.ResponseWriter, r *http.Request, name, id string) {
+	s.mu.Lock()
+	ss, ok := s.sessions[id]
+	s.mu.Unlock()
+	if !ok || ss.Env != name {
+		writeError(w, http.StatusNotFound, errNoSession.Error())
+		return
 	}
-
-	stdinR, stdinW := io.Pipe()
-	resize := make(chan host.Winsize, 4)
-	opts := backend.ExecOptions{Stdout: stdout, Stderr: stderr, Env: p.env, Dir: p.dir, Root: p.root}
-	if p.stdin || p.tty {
-		opts.Stdin = stdinR
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		writeError(w, http.StatusBadRequest, "attach needs a WebSocket upgrade")
+		return
 	}
-	if p.tty {
-		opts.PTY = &host.PTY{Size: p.size, Resize: resize}
+	q := r.URL.Query()
+	size := host.Winsize{Rows: 24, Cols: 80}
+	if rows, err := strconv.Atoi(q.Get("rows")); err == nil && rows > 0 && rows < 65536 {
+		size.Rows = uint16(rows)
 	}
-	writeText(map[string]any{"type": "session_info", "session_id": ss.ID, "command": ss.Command, "created": ss.Created.Unix(), "cols": p.size.Cols, "rows": p.size.Rows, "is_owner": true, "tty": p.tty})
-
-	// Reader: client frames in, until the socket closes or the command ends. Stdin
-	// EOF only closes the pipe; the loop keeps reading so a later disconnect still
-	// cancels the command and resizes still arrive.
-	go func() {
-		defer stdinW.Close()
-		for {
-			typ, data, err := c.Read(ctx)
-			if err != nil {
-				cancel()
-				return
-			}
-			switch typ {
-			case websocket.MessageBinary:
-				if len(data) == 0 {
-					continue
-				}
-				switch data[0] {
-				case frameStdin:
-					_, _ = stdinW.Write(data[1:]) // fails once stdin is closed; drop it
-				case frameStdinEOF:
-					_ = stdinW.Close()
-				}
-			case websocket.MessageText:
-				var msg struct {
-					Type string `json:"type"`
-					Cols uint16 `json:"cols"`
-					Rows uint16 `json:"rows"`
-				}
-				if json.Unmarshal(data, &msg) == nil && msg.Type == "resize" {
-					select {
-					case resize <- host.Winsize{Rows: msg.Rows, Cols: msg.Cols}:
-					default:
-					}
-				}
-			}
-		}
-	}()
-
-	code, err := s.Backend.Exec(ctx, name, p.cmd, opts)
+	if cols, err := strconv.Atoi(q.Get("cols")); err == nil && cols > 0 && cols < 65536 {
+		size.Cols = uint16(cols)
+	}
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
-		stderr.Write([]byte(err.Error() + "\n")) //nolint:errcheck
-		code = 1
+		return
 	}
-	if code < 0 || code > 255 {
-		code = 255
-	}
-	wmu.Lock()
-	_ = c.Write(ctx, websocket.MessageBinary, []byte{frameExit, byte(code)})
-	wmu.Unlock()
-	writeText(map[string]any{"type": "exit", "exit_code": code})
-	_ = c.Close(websocket.StatusNormalClosure, "")
+	defer c.CloseNow()
+	c.SetReadLimit(16 << 20)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.Touch(name)
+	s.serveClient(ctx, c, ss, false, size)
 }

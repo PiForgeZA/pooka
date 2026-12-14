@@ -75,6 +75,12 @@ below is what was built.
 
 ### 2. Exec sessions
 
+Built on 2026-12-14 on branch `feat/phase-4-sessions` (worktree
+`.worktrees/phase-4-sessions`), on top of `feat/phase-4-services`. Unit tests pass
+with `-race`. `internal/daemon/sessions.go` holds the session machinery; every exec
+is a session from the start. The plan below is what was built; step 4, the official
+CLI probe, was not run.
+
 1. `internal/daemon/exec.go`: parse `max_run_after_disconnect` (seconds). Split the
    session into process side and client side. Keep a 1 MiB ring buffer of output.
    On client disconnect with a positive value: keep the process, start the timer.

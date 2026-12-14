@@ -178,7 +178,7 @@ func (a *App) Root() *cobra.Command {
 		a.pushCmd(), a.pullCmd(),
 		a.checkpointCmd(), a.restoreCmd(),
 		a.startCmd(), a.stopCmd(), a.destroyCmd(), a.useCmd(),
-		a.urlCmd(), a.idleCmd(), a.servicesCmd(),
+		a.urlCmd(), a.idleCmd(), a.servicesCmd(), a.sessionsCmd(), a.attachCmd(),
 		a.ipCmd(), a.sshProxyCmd(), a.sshConfigCmd(),
 		a.setupCmd(), a.updateCmd(), a.versionCmd(),
 	)
@@ -493,20 +493,19 @@ func (a *App) execCmd() *cobra.Command {
 			tty, _ := cmd.Flags().GetBool("tty")
 			root, _ := cmd.Flags().GetBool("root")
 			dir, _ := cmd.Flags().GetString("dir")
-			code, err := a.Backend.Exec(cmd.Context(), name, rest, backend.ExecOptions{Stdin: a.In, Stdout: a.Out, Stderr: a.Err, TTY: tty, Root: root, Dir: dir})
+			keep, err := a.keepFrom(cmd)
 			if err != nil {
 				return err
 			}
-			if code != 0 {
-				return exitCodeError(code)
-			}
-			return nil
+			code, err := a.Backend.Exec(cmd.Context(), name, rest, backend.ExecOptions{Stdin: a.In, Stdout: a.Out, Stderr: a.Err, TTY: tty, Root: root, Dir: dir, Keep: keep})
+			return a.finishExec(name, code, err)
 		},
 	}
 	addNameFlag(c)
 	c.Flags().BoolP("tty", "t", false, "allocate a TTY")
 	c.Flags().Bool("root", false, "run as root instead of the pooka user")
 	c.Flags().String("dir", "", "working directory inside the environment")
+	addKeepFlag(c)
 	return c
 }
 
@@ -546,17 +545,16 @@ func (a *App) consoleCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			code, err := a.Backend.Exec(cmd.Context(), name, []string{"bash", "-l"}, backend.ExecOptions{TTY: true})
+			keep, err := a.keepFrom(cmd)
 			if err != nil {
 				return err
 			}
-			if code != 0 {
-				return exitCodeError(code)
-			}
-			return nil
+			code, err := a.Backend.Exec(cmd.Context(), name, []string{"bash", "-l"}, backend.ExecOptions{TTY: true, Keep: keep})
+			return a.finishExec(name, code, err)
 		},
 	}
 	addNameFlag(c)
+	addKeepFlag(c)
 	return c
 }
 
